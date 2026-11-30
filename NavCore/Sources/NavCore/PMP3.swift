@@ -22,7 +22,8 @@ public enum PMP3 {
     /// 8-byte pairing key, keyed by the 4 challenge bytes.
     public static func authResponse(key: [UInt8], challenge: [UInt8]) -> [UInt8] {
         precondition(challenge.count >= 4)
-        let k = key.count == 8 ? key : [UInt8](repeating: 0, count: 8)
+        precondition(key.count == 8)
+        let k = key
         let c = challenge.prefix(4).map(UInt32.init)
         var v0 = UInt32(bytesBE: k[0..<4]), v1 = UInt32(bytesBE: k[4..<8])
         var sum: UInt32 = 0
