@@ -64,3 +64,27 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
+
+  # MapKit geometry contract tests run on macOS, without a simulator, vehicle, network or app host.
+  AppleMapGeometryTests:
+    type: bundle.unit-testing
+    platform: macOS
+    deploymentTarget: "13.0"
+    sources:
+      - App/AppleRouteGeometry.swift
+      - NativeTests
+    dependencies:
+      - package: NavCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nxnson.vespanav.mapgeometrytests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+
+schemes:
+  AppleMapGeometryTests:
+    build:
+      targets:
+        AppleMapGeometryTests: [test]
+    test:
+      targets: [AppleMapGeometryTests]

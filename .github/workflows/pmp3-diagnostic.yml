@@ -51,6 +51,13 @@ jobs:
         run: brew install xcodegen
       - name: Generate project
         run: xcodegen generate
+      - name: Native MapKit geometry regression tests
+        run: |
+          set -euo pipefail
+          xcodebuild -project VespaNav.xcodeproj -scheme AppleMapGeometryTests \
+            -configuration Debug -sdk macosx -destination 'platform=macOS' \
+            -derivedDataPath map-tests CODE_SIGNING_ALLOWED=NO \
+            test 2>&1 | tee mapkit-tests.log
       - name: Build unsigned full IPA
         run: |
           set -euo pipefail
@@ -71,6 +78,7 @@ jobs:
             VesNavi-180Tech.ipa
             build-identity.txt
             xcodebuild.log
+            mapkit-tests.log
           retention-days: 14
   android-build:
     needs: kotlin-tests

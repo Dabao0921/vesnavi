@@ -21,9 +21,10 @@ final class AppModel {
 
     private(set) var phase: Phase = .idle
     private(set) var destination: MKMapItem?
-    private(set) var route: Route?
-    /// Converted once per route: the map would otherwise re-map thousands of points on every redraw.
-    private(set) var routeCoordinates: [CLLocationCoordinate2D] = []
+    private var appleRoute: AppleRouting.Result?
+    var route: Route? { appleRoute?.navigation }
+    /// Draw the exact MapKit result, without rebuilding an overlay from converted coordinates.
+    var mapRoute: MKRoute? { appleRoute?.native }
     private(set) var navState: NavigationState?
     private(set) var isSimulating = false
     private(set) var simulatedPosition: Coordinate?
@@ -128,11 +129,13 @@ final class AppModel {
         }
     }
 
-    private func logRoute(_ route: Route, origin: Coordinate, destination: Coordinate) {
+    private func logRoute(_ result: AppleRouting.Result, origin: Coordinate, destination: Coordinate) {
+        let route = result.navigation
         let startGap = route.polyline.first.map { Geo.distance(origin, $0) } ?? 0
         let endGap = route.polyline.last.map { Geo.distance(destination, $0) } ?? 0
-        vespa.note(String(format: "Route provider=%@ points=%d steps=%d length=%.0fm startGap=%.0fm endGap=%.0fm; no coordinate conversion",
-                          route.provider, route.polyline.count, route.steps.count, route.distance, startGap, endGap))
+        vespa.note(String(format: "Route provider=%@ points=%d steps=%d length=%.0fm startGap=%.0fm endGap=%.0fm; display=native MKRoute; decode=MKMultiPoint.getCoordinates; decoderDifference=%.1fm; no manual datum correction",
+                          route.provider, route.polyline.count, route.steps.count, route.distance, startGap, endGap,
+                          result.geometry.decoderDifferenceMeters))
     }
 
     /// Routing errors in the app language (other errors come from iOS in the iPhone's language).
@@ -140,9 +143,8 @@ final class AppModel {
         (error as? RoutingError)?.message(appLanguage) ?? error.localizedDescription
     }
 
-    private func setRoute(_ r: Route?) {
-        route = r
-        routeCoordinates = r?.polyline.map(\.clCoordinate) ?? []
+    private func setRoute(_ r: AppleRouting.Result?) {
+        appleRoute = r
     }
 
     // MARK: - Scooter data
@@ -250,10 +252,11 @@ final class AppModel {
                 // The rider may have moved since previewing the route.
                 if let first = route.polyline.first, Geo.distance(Coordinate(fix.coordinate), first) > 40,
                    let destination = self.destination {
-                    currentRoute = try await AppleRouting.route(from: Coordinate(fix.coordinate), to: destination)
+                    let updated = try await AppleRouting.route(from: Coordinate(fix.coordinate), to: destination)
                     guard revision == self.routeRevision, !Task.isCancelled else { return }
-                    self.setRoute(currentRoute)
-                    self.logRoute(currentRoute, origin: Coordinate(fix.coordinate),
+                    self.setRoute(updated)
+                    currentRoute = updated.navigation
+                    self.logRoute(updated, origin: Coordinate(fix.coordinate),
                                   destination: Coordinate(destination.placemark.coordinate))
                 }
                 self.activateNavigation(currentRoute, simulate: false)
@@ -378,7 +381,7 @@ final class AppModel {
                 self.setRoute(newRoute)
                 self.logRoute(newRoute, origin: coord, destination: Coordinate(destination.placemark.coordinate))
                 self.routeNote = self.appleRouteNote
-                self.engine = NavigationEngine(route: newRoute)
+                self.engine = NavigationEngine(route: newRoute.navigation)
                 self.throttle.reset()
             } catch {
                 guard revision == self.routeRevision, self.phase == .navigating, !Task.isCancelled else { return }

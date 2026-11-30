@@ -17,8 +17,8 @@ struct ContentView: View {
     var body: some View {
         Map(position: $camera) {
             UserAnnotation()
-            if !model.routeCoordinates.isEmpty {
-                MapPolyline(coordinates: model.routeCoordinates)
+            if let mapRoute = model.mapRoute {
+                MapPolyline(mapRoute)
                     .stroke(Theme.accent, style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
             }
             if let dest = model.destination {

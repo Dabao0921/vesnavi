@@ -5,7 +5,14 @@ import NavCore
 /// and no silent fallback to an unrelated routing service if Apple directions fails.
 @MainActor
 enum AppleRouting {
-    static func route(from: Coordinate, to destination: MKMapItem) async throws -> Route {
+    /// One snapshot keeps the native display route paired with the navigation calculation route.
+    struct Result {
+        let native: MKRoute
+        let navigation: Route
+        let geometry: AppleRouteGeometry
+    }
+
+    static func route(from: Coordinate, to destination: MKMapItem) async throws -> Result {
         let request = MKDirections.Request()
         request.source = MKMapItem(placemark: MKPlacemark(coordinate: from.clCoordinate))
         request.destination = destination
@@ -22,9 +29,9 @@ enum AppleRouting {
         }
         try Task.checkCancellation()
         guard let result = response.routes.first else { throw RoutingError.noRoute }
-        let points = coordinates(result.polyline)
-        guard points.count >= 2, points.allSatisfy({ CLLocationCoordinate2DIsValid($0.clCoordinate) }),
-              result.distance.isFinite, result.distance >= 0,
+        let geometry = try AppleRouteGeometry(result.polyline)
+        let points = geometry.coordinates
+        guard result.distance.isFinite, result.distance >= 0,
               result.expectedTravelTime.isFinite, result.expectedTravelTime >= 0 else {
             throw RoutingError.invalidResponse
         }
@@ -35,7 +42,7 @@ enum AppleRouting {
         for step in result.steps {
             guard step.distance.isFinite, step.distance >= 0 else { throw RoutingError.invalidResponse }
             defer { traveled += step.distance }
-            guard let start = coordinates(step.polyline).first else { continue }
+            guard let start = AppleRouteGeometry.coordinates(in: step.polyline).first else { continue }
             guard let index = RouteAnnotator.stepIndex(at: start, polyline: points, minimumIndex: cursor,
                                                        expectedDistance: traveled) else {
                 throw RoutingError.invalidResponse
@@ -50,13 +57,9 @@ enum AppleRouting {
                                    streetName: nil, pointIndex: index, instruction: step.instructions))
         }
         steps.append(RouteStep(maneuver: .arrive, streetName: nil, pointIndex: points.count - 1))
-        return RouteAnnotator.annotateRoundabouts(Route(polyline: points, steps: steps,
+        let navigation = RouteAnnotator.annotateRoundabouts(Route(polyline: points, steps: steps,
             distance: result.distance, duration: result.expectedTravelTime, provider: "Apple Maps"))
-    }
-
-    private static func coordinates(_ line: MKPolyline) -> [Coordinate] {
-        let points = line.points()
-        return (0..<line.pointCount).map { Coordinate(points[$0].coordinate) }
+        return Result(native: result, navigation: navigation, geometry: geometry)
     }
 
     private static func probe(_ points: [Coordinate], at index: Int, forward: Bool) -> Coordinate {

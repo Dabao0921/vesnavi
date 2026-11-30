@@ -1,5 +1,46 @@
 # iOS Apple Maps routing
 
+## Follow-up: native route geometry
+
+After installing build 13 the owner confirmed that the displayed location dot is
+correct, but the green route does not align with the basemap's roads. This narrows
+the report to route geometry/rendering rather than proving a CoreLocation error.
+
+Build 13 extracted `MKPolyline.points()[i].coordinate` into NavCore coordinates,
+then reconstructed a SwiftUI `MapPolyline(coordinates:)`. That unnecessary
+projection/coordinate/overlay round trip did not preserve the native MKRoute as
+the display source. Public documentation does not establish which mainland datum
+or metadata explains this particular device's offset, so a specific GCJ02/WGS84
+conversion direction remains **unverified**. No guessed correction is applied.
+
+This revision retains the original MKRoute and renders it using `MapPolyline(route)`.
+The calculation path reads full-route and step coordinates with
+`MKMultiPoint.getCoordinates(_:range:)`. A single immutable result keeps the
+display route and calculation route together through planning, starting, rerouting
+and cancellation. GPS settings, Bluetooth transport, authentication and packet
+builders remain unchanged from build 13.
+
+The log records `display=native MKRoute`, the coordinate accessor, and the maximum
+sampled difference between SDK-decoded coordinates and raw projected points. That
+difference is diagnostic only: zero is possible, it does not identify a datum and
+is never used to move a point. Coordinates themselves are not logged.
+
+Five native MapKit tests run on macOS without an app host, network, permissions or
+vehicle. They cover original-overlay identity/order, SDK accessor use, navigation
+against decoded points, invalid geometry and zero/one-point step shapes. A
+synthetic MKPolyline subclass deliberately returns coordinate values different
+from its raw projected points; this protects the accessor boundary, **not** a
+claim of reproducing Apple's China backend or a measured GCJ02 transform.
+Mainland on-device visual alignment remains a required real-world check.
+
+Relevant public APIs:
+
+- [MapPolyline native route initializer](https://developer.apple.com/documentation/mapkit/mappolyline)
+- [MKMultiPoint coordinate accessor](https://developer.apple.com/documentation/mapkit/mkmultipoint/getcoordinates(_:range:))
+- [Apple overlay example](https://developer.apple.com/library/archive/documentation/UserExperience/Conceptual/LocationAwarenessPG/ProvidingDirections/ProvidingDirections.html)
+
+The remainder describes the initial Apple Maps change in build 13.
+
 ## Evidence and scope
 
 The owner confirmed successful pairing and dashboard navigation with build 11
