@@ -67,7 +67,7 @@ targets:
 
   # MapKit geometry contract tests run on macOS, without a simulator, vehicle, network or app host.
   AppleMapGeometryTests:
-    type: bundle.unit-testing
+    type: bundle.unit-test
     platform: macOS
     deploymentTarget: "13.0"
     sources:
