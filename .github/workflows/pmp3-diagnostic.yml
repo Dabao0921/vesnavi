@@ -46,9 +46,13 @@ jobs:
         run: |
           git rev-parse HEAD > build-identity.txt
           xcodebuild -version >> build-identity.txt
-          echo 'Full VesNavi app with Apple Maps routing. BLE/authentication code retained from vehicle-verified build 11; new navigation awaits road verification.' >> build-identity.txt
+          echo 'Full VesNavi app with native Amap map/search/GPS guidance. Public configuration contains no SDK Key. BLE/authentication code retained from vehicle-verified build 11; new navigation awaits road verification.' >> build-identity.txt
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: Fetch verified Amap SDKs and create empty public configuration
+        run: |
+          python3 scripts/fetch-amap-sdk.py
+          python3 -c "import plistlib; plistlib.dump({'APIKey':'','ExpectedBundleIdentifier':''}, open('App/AMapPrivate.plist','wb'))"
       - name: Generate project
         run: xcodegen generate
       - name: Native MapKit geometry regression tests

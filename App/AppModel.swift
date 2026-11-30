@@ -17,6 +17,15 @@ final class AppModel {
     let places: PlacesStore
     let maintenance: MaintenanceStore
     let speedLimits: SpeedLimitService
+    let amap: AMapNavigationService
+    var usesAMap = UserDefaults.standard.object(forKey: "useAMapNavigation") as? Bool ?? true {
+        didSet {
+            guard usesAMap != oldValue else { return }
+            stopNavigation()
+            if !usesAMap { amap.deactivate() }
+            UserDefaults.standard.set(usesAMap, forKey: "useAMapNavigation")
+        }
+    }
     var dashboard: DashboardSink { vespa }
 
     private(set) var phase: Phase = .idle
@@ -69,14 +78,26 @@ final class AppModel {
         places = PlacesStore()
         maintenance = MaintenanceStore()
         speedLimits = SpeedLimitService()
+        amap = AMapNavigationService()
         vespa.onTelemetry = { [weak self] t in self?.scooterData(t) }
         vespa.onDataLinkEnded = { [weak self] in self?.scooterLinkEnded() }
         speedLimits.onLog = { [weak self] text in self?.vespa.note(text) }
+        amap.onLog = { [weak self] text in self?.vespa.note(text) }
+        amap.onGuidance = { [weak self] state in
+            guard let self, self.usesAMap, self.phase == .navigating else { return }
+            self.publish(state)
+        }
+        amap.onArrival = { [weak self] in
+            guard let self, self.usesAMap, self.phase == .navigating,
+                  let state = AMapGuidance.state(icon: 15, currentRoad: "", nextRoad: "", distance: 0,
+                    remaining: 0, seconds: 0, arrived: true, language: appLanguage) else { return }
+            self.publish(state)
+        }
         location.onUpdate = { [weak self] loc in self?.handle(loc) }
         location.requestPermission()
         location.setMode(.browsing)
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "demoMode") { startDemo() }
+        if UserDefaults.standard.bool(forKey: "demoMode") { usesAMap = false; startDemo() }
         #endif
     }
 
@@ -96,6 +117,53 @@ final class AppModel {
     }
 
     // MARK: - Destination & routing
+
+    func planAMap(to place: VNAMapPlace) async {
+        if phase != .idle { stopNavigation() }
+        routeRevision = UUID()
+        let revision = routeRevision
+        phase = .routing; errorMessage = nil
+        do {
+            guard let here = await location.navigationFix() else { throw gpsError }
+            guard revision == routeRevision, !Task.isCancelled else { return }
+            try await amap.plan(to: place, from: here)
+            guard revision == routeRevision, !Task.isCancelled else { return }
+            routeNote = L("AMap · Tránh cao tốc và phí", "Amap · Avoid highways and tolls")
+            phase = .preview
+        } catch {
+            guard revision == routeRevision, !Task.isCancelled else { return }
+            phase = .idle; errorMessage = Self.message(for: error)
+        }
+    }
+
+    func startAMapNavigation() {
+        guard usesAMap, phase == .preview, let destination = amap.destination else { return }
+        let revision = routeRevision
+        phase = .routing
+        startTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                guard let here = await self.location.navigationFix() else { throw self.gpsError }
+                guard revision == self.routeRevision, !Task.isCancelled else { return }
+                if let origin = self.amap.plannedOrigin, here.distance(from: origin) > 40 {
+                    try await self.amap.plan(to: destination, from: here)
+                }
+                guard revision == self.routeRevision, !Task.isCancelled else { return }
+                guard self.amap.start() else {
+                    throw NSError(domain: "VesNavi.AMap", code: -3, userInfo: [NSLocalizedDescriptionKey: "高德导航未能启动，请重新规划路线。"])
+                }
+                self.throttle.reset(); self.speedLimits.reset(); self.navState = nil
+                self.phase = .navigating; self.isSimulating = false
+                // The SDK owns precise/background GPS during Amap guidance.
+                self.location.setMode(.off)
+                UIApplication.shared.isIdleTimerDisabled = UserDefaults.standard.bool(forKey: SettingsKey.keepScreenOn)
+                self.vespa.note("AMap GPS navigation started; SDK guidance -> existing DashboardSink; Bluetooth/auth unchanged")
+            } catch {
+                guard revision == self.routeRevision, !Task.isCancelled else { return }
+                self.phase = .preview; self.errorMessage = Self.message(for: error)
+            }
+        }
+    }
 
     func select(_ completion: MKLocalSearchCompletion) async {
         do {
@@ -317,6 +385,7 @@ final class AppModel {
         routeRevision = UUID()
         startTask?.cancel()
         startTask = nil
+        amap.stop()
         rerouteTask?.cancel()
         rerouteTask = nil
         isRerouting = false
@@ -342,6 +411,7 @@ final class AppModel {
     }
 
     private func handle(_ loc: CLLocation) {
+        guard !usesAMap else { return }
         guard phase == .navigating, !isSimulating else { return }
         let usable = LocationService.isUsableForNavigation(loc)
         logGPS(loc, accepted: usable)
@@ -368,13 +438,17 @@ final class AppModel {
         } else {
             state.speedLimit = nil
         }
+        publish(state)
+        if state.isOffRoute { reroute(from: coord) }
+    }
+
+    private func publish(_ state: NavigationState) {
         navState = state
         if state.hasArrived { finishAfterArrival() }
         if throttle.shouldSend(state, now: Date().timeIntervalSinceReferenceDate) {
             dashboard.send(state)
             lastDashboardMessage = dashboard.lastMessage
         }
-        if state.isOffRoute { reroute(from: coord) }
     }
 
     @ObservationIgnored private var arrivalTask: Task<Void, Never>?

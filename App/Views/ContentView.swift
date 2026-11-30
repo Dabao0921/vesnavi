@@ -15,6 +15,10 @@ struct ContentView: View {
     }
 
     var body: some View {
+        if model.usesAMap { AMapContentView() } else { appleContent }
+    }
+
+    private var appleContent: some View {
         Map(position: $camera) {
             UserAnnotation()
             if let polyline = model.mapRoutePolyline {
@@ -118,7 +122,7 @@ struct ContentView: View {
 
 /// Its own view so that navigation and scooter updates (every second) re-render only this card,
 /// not the whole map.
-private struct TopBar: View {
+struct TopBar: View {
     @Environment(AppModel.self) private var model
     @Binding var sheet: ContentView.Sheet?
 

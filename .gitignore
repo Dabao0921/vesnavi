@@ -4,6 +4,8 @@ App/Info.plist
 
 # Your own signing Team for running from Xcode (see Config/Signing.xcconfig)
 Config/Local.xcconfig
+App/AMapPrivate.plist
+Vendor/
 
 # Build output
 build/

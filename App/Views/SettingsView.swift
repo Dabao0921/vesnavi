@@ -62,15 +62,22 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent(L("Dịch vụ", "Service"), value: "Apple Maps")
+                    Toggle(L("Dùng dẫn đường AMap", "Use Amap navigation"), isOn: $navigation.usesAMap)
+                    if model.usesAMap {
+                        Toggle(L("Giọng nói AMap", "Amap voice guidance"), isOn: Binding(get: { model.amap.voiceEnabled }, set: { model.amap.voiceEnabled = $0 }))
+                        LabeledContent("Bundle ID") { Text(model.amap.bundleIdentifier).font(.footnote).textSelection(.enabled) }
+                    }
+                    LabeledContent(L("Dịch vụ", "Service"), value: model.usesAMap ? "Amap / 高德" : "Apple Maps")
                     LabeledContent(L("Loại đường", "Route profile"),
                                    value: L("Ô tô · tránh cao tốc và phí", "Driving · avoid highways and tolls"))
+                    if !model.usesAMap {
                     Toggle(L("Căn tuyến tại Trung Quốc đại lục", "Mainland China map alignment"),
                            isOn: $navigation.mainlandMapAlignment)
                     Text(L("Chỉ áp dụng cho điểm đến ở Trung Quốc đại lục. Tắt nếu bản đồ của bạn đã căn đúng tuyến.",
                            "Applies to mainland China destinations only. Turn off if your map already aligns routes correctly."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    }
                     if let fix = model.location.lastLocation {
                         LabeledContent(L("Độ chính xác GPS", "GPS accuracy"),
                                        value: String(format: "±%.0f m", fix.horizontalAccuracy))
@@ -80,13 +87,18 @@ struct SettingsView: View {
                 } header: {
                     Text(L("Tìm đường", "Routing"))
                 } footer: {
+                    if model.usesAMap {
+                        Text(L("Bản đồ, tìm kiếm và dẫn đường trực tiếp dùng SDK AMap. Tuyến ô tô tránh cao tốc và phí; không kiểm tra đầy đủ lệnh cấm xe máy.", "Maps, search and live guidance use the Amap SDK. Driving routes avoid highways and tolls; motorcycle restrictions are not fully checked."))
+                    } else {
                     Text(L("Tìm kiếm, bản đồ và tuyến đường đều dùng Apple Maps, không cần API key. Yêu cầu tránh cao tốc và phí là tuỳ chọn của tuyến ô tô, không kiểm tra lệnh cấm xe máy. Nếu Apple không tìm được đường, app báo lỗi để bạn chọn lại.", "Search, map and directions use Apple Maps; no API key is needed. Avoiding highways and tolls is a driving-route preference, not motorcycle routing; motorcycle restrictions are not checked. If Apple cannot find a route, the app reports the error so you can choose again."))
+                    }
                 }
 
                 Section {
                     Toggle(isOn: $keepScreenOn) {
                         Label(L("Giữ màn hình điện thoại sáng", "Keep the phone screen on"), systemImage: "sun.max")
                     }
+                    if !model.usesAMap {
                     Picker(selection: $speedLimits.source) {
                         Text(L("Tắt", "Off")).tag(SpeedLimitSource.off)
                         Text("OpenStreetMap").tag(SpeedLimitSource.osm)
@@ -95,10 +107,15 @@ struct SettingsView: View {
                     } label: {
                         Label(L("Giới hạn tốc độ", "Speed limit"), systemImage: "exclamationmark.octagon")
                     }
+                    }
                 } header: {
                     Text(L("Dẫn đường", "Navigation"))
                 } footer: {
+                    if model.usesAMap {
+                        Text(L("AMap tiếp tục dẫn đường khi khoá màn hình. Chưa gửi giới hạn tốc độ từ AMap lên xe.", "Amap continues guidance with the screen locked. Amap speed limits are not sent to the scooter in this version."))
+                    } else {
                     Text(L("Màn hình điện thoại có thể tắt khi dẫn đường để tiết kiệm pin. Giới hạn tốc độ hiện trên màn hình xe và trong app; nguồn miễn phí: OpenStreetMap (không cần key). \"+ luật VN\": đường chưa có dữ liệu thì ước theo Thông tư 38/2024 (trong khu dân cư: 60 km/h đường đôi/một chiều ≥ 2 làn, 50 km/h còn lại), ghi \"ước tính\".", "The phone screen may turn off while navigating to save battery. The speed limit shows on the scooter and in the app; free source: OpenStreetMap (no key). \"+ VN rules\": roads without data use Vietnam's Circular 38/2024 (built-up areas: 60 km/h on divided or one-way roads with ≥ 2 lanes, 50 km/h otherwise), marked \"estimate\"."))
+                    }
                 }
 
                 Section {
