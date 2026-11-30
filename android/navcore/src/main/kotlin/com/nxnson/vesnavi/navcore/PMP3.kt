@@ -249,7 +249,7 @@ class PMP3Session(
         data class PairingChanged(val pairing: PMP3Pairing) : Event()
         /** Scooter asked for a fresh key — the TFT may ask the rider to confirm. */
         object NewPairingRequested : Event()
-        data class AuthResult(val success: Boolean) : Event()
+        data class AuthStatus(val bytes: Bytes) : Event()
         object Authenticated : Event()
         /** Dashboard accepts commands (nav packets) when true. */
         data class Ready(val ready: Boolean) : Event()
@@ -327,10 +327,9 @@ class PMP3Session(
             }
             has(0x00, 0x01) -> {
                 if (b.size <= 2) return fail("Truncated auth result")
-                // Unknown payload semantics/length. A nonzero result alone never authenticates.
-                val success = b.drop(2).any { it != 0 }
-                events += Event.AuthResult(success)
-                if (!success) events += fail("Scooter rejected pairing (all-zero auth result)").events
+                // FW 02.60: observed 19-byte all-zero status after phone name.
+                // Meaning unverified; keep observing without sending/authorizing anything.
+                events += Event.AuthStatus(b)
             }
             has(0x00, 0x00, 0x00, 0x4F) -> {
                 if (phase != Phase.AUTHENTICATING || pairing.key == null) {
@@ -362,6 +361,9 @@ class PMP3Session(
         }
         return Output(writes, events)
     }
+
+    /** Transport timeout/error ends this attempt, preserving the candidate key. */
+    fun abort(reason: String): Output = fail(reason)
 
     private fun fail(reason: String): Output {
         phase = Phase.FAILED
