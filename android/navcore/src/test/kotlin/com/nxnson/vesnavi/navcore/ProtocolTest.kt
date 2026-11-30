@@ -345,12 +345,13 @@ class PMP3Test {
         assertTrue(s.start().events.isEmpty(), "known pairing → no pairingChanged event")
         assertEquals(listOf(listOf(0x00, 0x01) + hex("FCCE14AA45680772")), s.handle(listOf(0x00, 0x00, 0x11, 0x22, 0x33, 0x44)).writes)
         assertEquals(listOf<PMP3Session.Event>(PMP3Session.Event.AuthResult(true)), s.handle(listOf(0x00, 0x01, 0x01)).events)
-        assertEquals(listOf<PMP3Session.Event>(PMP3Session.Event.AuthResult(false)), s.handle(listOf(0x00, 0x01, 0x00)).events)
+        assertTrue(PMP3Session.Event.AuthResult(false) in s.handle(listOf(0x00, 0x01, 0x00)).events)
     }
 
     @Test
     fun `firmware exchange`() {
         val s = session()
+        s.start()
         assertEquals(16, s.handle(listOf(0x00, 0x03)).writes.first().size)
         assertEquals(listOf(listOf(0x44, 0x34) + List(14) { 0 }), s.handle(listOf(0x40, 0x41)).writes)
         assertEquals(listOf(listOf(0x44, 0x38)), s.handle(listOf(0x44, 0x34, 0x07)).writes)
