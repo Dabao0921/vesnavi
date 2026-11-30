@@ -20,7 +20,7 @@ public final class PMP3Session {
         case pairingChanged(PMP3Pairing)
         /// Scooter asked for a fresh key — the TFT may ask the rider to confirm.
         case newPairingRequested
-        case authResult(success: Bool)
+        case authStatus([UInt8])
         case authenticated
         /// Dashboard accepts commands (nav packets) when true.
         case ready(Bool)
@@ -109,14 +109,10 @@ public final class PMP3Session {
             out.writes.append([0x00, 0x01] + PMP3.authResponse(key: key, challenge: Array(b[2..<6])))
         } else if has([0x00, 0x01]) {
             guard b.count > 2 else { return fail("Truncated auth result") }
-            // Payload semantics/expected length remain unverified on the mainland TFT.
-            // All-zero is the observed rejection; nonzero alone NEVER authenticates.
-            let success = b[2...].contains { $0 != 0 }
-            out.events.append(.authResult(success: success))
-            if !success {
-                let failure = fail("Scooter rejected pairing (all-zero auth result)")
-                out.events += failure.events
-            }
+            // Mainland FW 02.60 sends a 19-byte all-zero status after the name.
+            // No successful reference establishes its meaning. Observe only: no proof,
+            // readiness, synthetic success, or immediate disconnect based on this status.
+            out.events.append(.authStatus(b))
         } else if has([0x00, 0x00, 0x00, 0x4F]) {
             guard phase == .authenticating, pairing.key != nil else {
                 return fail("Acceptance without a pairing/challenge exchange")
@@ -148,6 +144,9 @@ public final class PMP3Session {
         }
         return out
     }
+
+    /// Transport timeout/error ends an attempt without altering the saved candidate key.
+    public func abort(_ reason: String) -> Output { fail(reason) }
 
     private func fail(_ reason: String) -> Output {
         phase = .failed
