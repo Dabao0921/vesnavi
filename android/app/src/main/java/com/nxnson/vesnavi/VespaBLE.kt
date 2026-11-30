@@ -29,6 +29,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -155,6 +156,16 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
     private var keyFetch: CoboKeyFetch? = null
     private val queue = ArrayDeque<Bytes>()
     private var writeInFlight = false
+    private val deviceInfoReads = ArrayDeque<BluetoothGattCharacteristic>()
+    private var deviceInfoDeadline: Job? = null
+    private val deviceInfoIDs = listOf("2a29", "2a24", "2a26", "2a27", "2a28").map { UUID.fromString("0000$it-0000-1000-8000-00805f9b34fb") }
+    private var pmp3Failed = false
+    private var handshakeDeadline: Job? = null
+    private var writeDeadline: Job? = null
+    private var writeStarted = 0L
+    private var inFlightLength = 0
+    private var lastLogTick = SystemClock.elapsedRealtime()
+    private var maxWriteLength = 20
     private var pmp3KeepAlive: Job? = null
     private var scanStop: Job? = null
 
@@ -286,6 +297,7 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
     fun quickConnect() {
         ensureStarted()
         userDisconnected = false
+        pmp3Failed = false
         if (isConnected || state == LinkState.CONNECTING || !hasPermissions()) return
         val router = if (settings.pmp2OverSpp) bondedRouter() else null
         if (router != null) {
@@ -321,6 +333,7 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
             return
         }
         userDisconnected = false
+        pmp3Failed = false
         endServerLink(reconnect = false)
         closeGatt()
         val device = runCatching { a.getRemoteDevice(address) }.getOrNull() ?: return
@@ -353,6 +366,7 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
 
     /** `payload` is the bare 0xC6 dash packet; PMP3 adds its 55 01 05 header, Cobo indicates it as-is. */
     fun sendDash(payload: Bytes) {
+        if (linkProtocol == LinkProtocol.PMP3 && session?.isReady != true) return
         lastDash = payload
         if (spp != null) return // the SPP stream sends it on its next tick
         if (linkProtocol == LinkProtocol.COBO && serverSession == null) return // the stream picks it up once ready
@@ -376,6 +390,7 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
     }
 
     fun sendRaw(bytes: Bytes) {
+        if (linkProtocol == LinkProtocol.PMP3 && session?.isReady != true) return
         val link = spp
         when {
             link != null -> {
@@ -453,7 +468,10 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
     // Internals (central side)
 
     private fun append(text: String) {
-        log += LogLine(System.currentTimeMillis(), text)
+        val now = SystemClock.elapsedRealtime()
+        val delta = now - lastLogTick
+        lastLogTick = now
+        log += LogLine(System.currentTimeMillis(), "[mono=${now}ms delta=${delta}ms] $text")
         // Trim in batches, not on every line.
         if (log.size > 2500) log.subList(0, log.size - 2000).clear()
     }
@@ -472,11 +490,25 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
         val c = writeChar ?: return
         if (writeInFlight || queue.isEmpty()) return
         val bytes = queue.removeFirst()
+        if (linkProtocol == LinkProtocol.PMP3 && bytes.size > maxWriteLength) {
+            failPmp3("Write exceeds negotiated GATT limit: ${bytes.size} > $maxWriteLength")
+            return
+        }
         writeInFlight = true
-        append("TX ${Hex.encode(bytes)}")
+        writeStarted = SystemClock.elapsedRealtime()
+        inFlightLength = bytes.size
+        append("TX char=${c.uuid} len=${bytes.size} type=withResponse phase=${session?.phase} ${Hex.encode(bytes)}")
+        if (linkProtocol == LinkProtocol.PMP3) {
+            writeDeadline?.cancel()
+            writeDeadline = scope.launch {
+                delay(10_000)
+                failPmp3("GATT write callback timeout (10s)")
+            }
+        }
         if (!write(g, c, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)) {
             writeInFlight = false
             append(L("⚠️ Ghi thất bại", "⚠️ Write failed"))
+            failPmp3("GATT rejected write submission")
         }
     }
 
@@ -491,14 +523,29 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
         }
 
     private fun apply(out: PMP3Session.Output) {
+        append("PMP3 phase=${session?.phase} writes=${out.writes.map { it.size }} events=${out.events.size}")
         out.events.forEach(::handlePmp3)
-        out.writes.forEach(::enqueue)
+        if (pmp3Failed) return
+        out.writes.forEach {
+            if (it.take(2) == listOf(0, 1) || it.take(2) == listOf(0, 0x0E)) logSecrets.add(it.drop(2))
+            enqueue(it)
+        }
+    }
+
+    private fun failPmp3(reason: String) {
+        if (linkProtocol != LinkProtocol.PMP3 || pmp3Failed) return
+        pmp3Failed = true
+        autoConnectOnDiscovery = false
+        append("PMP3 failed: $reason; disconnecting, automatic retry suspended until manual Connect")
+        closeGatt()
+        changeState(LinkState.IDLE)
     }
 
     private fun handlePmp3(event: PMP3Session.Event) {
         when (event) {
             is PMP3Session.Event.PairingChanged -> {
                 pairing = event.pairing
+                logSecrets.add(event.pairing.deviceID)
                 event.pairing.key?.let { logSecrets.add(it) }
                 gatt?.device?.address?.let { settings.setPairing(it, Persistence.pairing(event.pairing)) }
                 append(L("Lưu pairing", "Pairing saved") + ": id=${Hex.encode(event.pairing.deviceID, "")} key=${event.pairing.key?.let { Hex.encode(it, "") } ?: "-"}")
@@ -506,14 +553,19 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
             PMP3Session.Event.NewPairingRequested ->
                 append(L("🔑 Xe yêu cầu ghép đôi mới — nếu màn hình xe hỏi, hãy bấm xác nhận", "🔑 Scooter asks for a new pairing — confirm on the TFT if asked"))
             is PMP3Session.Event.AuthResult -> append(
-                if (event.success) L("Xác thực: OK", "Authentication: OK")
-                else L("Xác thực: thất bại (có thể cần 'Quên ghép đôi' rồi kết nối lại)", "Authentication failed (try 'Forget pairing' and connect again)"),
+                if (event.success) "PMP3 result nonzero (meaning unverified); waiting for acceptance"
+                else "PMP3 result all-zero: rejected",
             )
+            is PMP3Session.Event.Failed -> failPmp3(event.reason)
             PMP3Session.Event.Authenticated -> append(L("✅ Xe chấp nhận thiết bị", "✅ Scooter accepted the phone"))
             is PMP3Session.Event.Ready -> {
                 changeState(if (event.ready) LinkState.READY else LinkState.HANDSHAKING)
                 append(if (event.ready) L("✅ Màn hình sẵn sàng nhận dẫn đường", "✅ TFT ready for navigation") else L("Màn hình chưa sẵn sàng (45 … 00)", "TFT not ready (45 … 00)"))
-                if (event.ready) startPmp3KeepAlive()
+                if (event.ready) {
+                    handshakeDeadline?.cancel()
+                    handshakeDeadline = null
+                    startPmp3KeepAlive()
+                } else pmp3KeepAlive?.cancel()
             }
             is PMP3Session.Event.Firmware -> {
                 firmwareInfo = "variant ${event.variant} · fw ${event.firmware} · hw ${event.hardware}"
@@ -541,6 +593,15 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
 
     /** Clears the central link only; a running Cobo data link is unaffected. */
     private fun resetCentralLink() {
+        deviceInfoReads.clear()
+        deviceInfoDeadline?.cancel()
+        deviceInfoDeadline = null
+        handshakeDeadline?.cancel()
+        handshakeDeadline = null
+        writeDeadline?.cancel()
+        writeDeadline = null
+        writeStarted = 0
+        inFlightLength = 0
         pmp3KeepAlive?.cancel()
         pmp3KeepAlive = null
         session = null
@@ -548,7 +609,6 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
         writeChar = null
         queue.clear()
         writeInFlight = false
-        gattTable.clear()
     }
 
     private fun closeGatt() {
@@ -567,7 +627,7 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
             if ((settings.autoReconnect || force) && !userDisconnected) scheduleSppConnect(0)
             return
         }
-        if (!(settings.autoReconnect || force) || userDisconnected || awaitingScooter || serverSession != null) return
+        if (!(settings.autoReconnect || force) || userDisconnected || pmp3Failed || awaitingScooter || serverSession != null) return
         if (!hasPermissions() || adapter?.isEnabled != true || gatt != null) return
         append(L("Tự kết nối lại (chờ xe bật)", "Auto-reconnect (waiting for the scooter)"))
         connect(address, autoConnect = true)
@@ -644,6 +704,10 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
                 }
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     keyRetry?.cancel()
+                    pmp3Failed = false
+                    maxWriteLength = 20
+                    gattTable.clear()
+                    firmwareInfo = null
                     connectedName = runCatching { g.device.name }.getOrNull()
                     changeState(LinkState.DISCOVERING)
                     resetCentralLink()
@@ -652,6 +716,10 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
                     // The scooter asks for 131; the 23-byte key reply needs at least 26.
                     if (!g.requestMtu(185)) g.discoverServices()
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    if (linkProtocol == LinkProtocol.PMP3 && session?.isReady != true && !userDisconnected) {
+                        pmp3Failed = true
+                        append("PMP3 disconnected before authenticated readiness; automatic retry suspended")
+                    }
                     runCatching { g.close() }
                     gatt = null
                     resetCentralLink()
@@ -671,24 +739,34 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
             main.post {
-                append("MTU $mtu")
+                if (g != gatt) return@post
+                if (status == BluetoothGatt.GATT_SUCCESS) maxWriteLength = mtu - 3
+                append("MTU $mtu status=$status maxWrite=$maxWriteLength")
                 g.discoverServices()
             }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            main.post { servicesDiscovered(g) }
+            main.post {
+                if (g != gatt) return@post
+                append("SERVICE_CALLBACK status=$status")
+                if (status == BluetoothGatt.GATT_SUCCESS) servicesDiscovered(g)
+            }
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             val uuid = descriptor.characteristic.uuid.toString().lowercase()
-            main.post { notificationsEnabled(uuid, status) }
+            main.post {
+                if (g != gatt) return@post
+                append("NOTIFY_CALLBACK char=$uuid status=$status")
+                notificationsEnabled(uuid, status)
+            }
         }
 
         override fun onCharacteristicChanged(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
             val uuid = characteristic.uuid.toString().lowercase()
             val bytes = value.toBytes()
-            main.post { received(uuid, bytes) }
+            main.post { if (g == gatt) received(uuid, bytes) }
         }
 
         @Deprecated("Android 12 and older")
@@ -697,12 +775,31 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
             val uuid = characteristic.uuid.toString().lowercase()
             val bytes = (characteristic.value ?: ByteArray(0)).toBytes()
-            main.post { received(uuid, bytes) }
+            main.post { if (g == gatt) received(uuid, bytes) }
+        }
+
+        override fun onCharacteristicRead(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+            main.post { deviceInfoRead(g, characteristic, value, status) }
+        }
+
+        @Deprecated("Android 12 and older")
+        @Suppress("DEPRECATION")
+        override fun onCharacteristicRead(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
+            val value = characteristic.value?.clone() ?: ByteArray(0)
+            main.post { deviceInfoRead(g, characteristic, value, status) }
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
             main.post {
-                if (status != BluetoothGatt.GATT_SUCCESS) append(L("Lỗi ghi: $status", "Write error: $status"))
+                if (g != gatt) return@post
+                append("WRITE_CALLBACK char=${characteristic.uuid} len=$inFlightLength elapsedMs=${SystemClock.elapsedRealtime() - writeStarted} status=$status")
+                if (characteristic.uuid != writeChar?.uuid) return@post
+                writeDeadline?.cancel()
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    append(L("Lỗi ghi: $status", "Write error: $status"))
+                    if (linkProtocol == LinkProtocol.PMP3) { failPmp3("GATT write status=$status"); return@post }
+                }
                 writeInFlight = false
                 pump()
             }
@@ -738,8 +835,59 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
         } else {
             Triple(Cobo.SERVICE_UUID, Cobo.WRITE_CHARACTERISTIC_UUID, Cobo.NOTIFY_CHARACTERISTIC_UUID)
         }
+        if (proto == LinkProtocol.PMP3) {
+            val info = g.getService(UUID.fromString("0000180a-0000-1000-8000-00805f9b34fb"))
+            deviceInfoReads.clear()
+            deviceInfoReads.addAll(deviceInfoIDs.mapNotNull { info?.getCharacteristic(it) }
+                .filter { it.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0 })
+            if (info == null) append("DIS 180A unavailable; manufacturer/model/firmware unknown")
+            readNextDeviceInfo(g)
+        } else subscribeProtocol(g, serviceId, writeId, notifyId)
+    }
+
+    private fun readNextDeviceInfo(g: BluetoothGatt) {
+        val c = deviceInfoReads.firstOrNull()
+        if (c == null) {
+            subscribeProtocol(g, PMP3.SERVICE_UUID, PMP3.WRITE_CHARACTERISTIC_UUID, PMP3.NOTIFY_CHARACTERISTIC_UUID)
+            return
+        }
+        append("DIS READ char=${c.uuid}")
+        deviceInfoDeadline?.cancel()
+        deviceInfoDeadline = scope.launch {
+            delay(3_000)
+            failPmp3("Device Information read callback timeout (3s)")
+        }
+        if (!g.readCharacteristic(c)) {
+            append("DIS read submission failed: ${c.uuid}")
+            deviceInfoReads.removeFirst()
+            deviceInfoDeadline?.cancel()
+            readNextDeviceInfo(g)
+        }
+    }
+
+    private fun deviceInfoRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+        if (g != gatt || deviceInfoReads.firstOrNull()?.uuid != c.uuid) return
+        deviceInfoDeadline?.cancel()
+        append("DIS char=${c.uuid} len=${value.size} status=$status text=${value.toString(Charsets.UTF_8).trim { it <= ' ' }} hex=${Hex.encode(value.toBytes())}")
+        deviceInfoReads.removeFirst()
+        readNextDeviceInfo(g)
+    }
+
+    private fun subscribeProtocol(g: BluetoothGatt, serviceId: String, writeId: String, notifyId: String) {
+        val proto = linkProtocol
         val service = g.getService(UUID.fromString(serviceId)) ?: return
         writeChar = service.getCharacteristic(UUID.fromString(writeId))
+        if (proto == LinkProtocol.PMP3) {
+            if (writeChar?.properties?.and(BluetoothGattCharacteristic.PROPERTY_WRITE) != BluetoothGattCharacteristic.PROPERTY_WRITE) {
+                failPmp3("2A56 missing write-with-response property")
+                return
+            }
+            handshakeDeadline?.cancel()
+            handshakeDeadline = scope.launch {
+                delay(30_000)
+                failPmp3("Notify subscription callback timeout (30s)")
+            }
+        }
         // Create the key-link parser before subscribing so the first notification can't be missed.
         if (proto == LinkProtocol.COBO) keyFetch = CoboKeyFetch()
         val notify = service.getCharacteristic(UUID.fromString(notifyId))
@@ -748,10 +896,14 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
             return
         }
         changeState(LinkState.HANDSHAKING)
-        g.setCharacteristicNotification(notify, true)
+        if (!g.setCharacteristicNotification(notify, true)) {
+            failPmp3("Local notification registration failed")
+            return
+        }
         val cccd = notify.getDescriptor(CCCD)
         if (cccd == null) {
             append(L("⚠️ Kênh notify không có CCCD", "⚠️ Notify characteristic has no CCCD"))
+            failPmp3("Notify characteristic missing CCCD")
             return
         }
         val value = if (notify.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) {
@@ -759,22 +911,22 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
         } else {
             BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
         }
-        writeDescriptor(g, cccd, value)
+        if (!writeDescriptor(g, cccd, value)) failPmp3("CCCD write submission failed")
     }
 
     @Suppress("DEPRECATION")
-    private fun writeDescriptor(g: BluetoothGatt, d: BluetoothGattDescriptor, value: ByteArray) {
+    private fun writeDescriptor(g: BluetoothGatt, d: BluetoothGattDescriptor, value: ByteArray): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            g.writeDescriptor(d, value)
+            g.writeDescriptor(d, value) == BluetoothStatusCodes.SUCCESS
         } else {
             d.value = value
             g.writeDescriptor(d)
         }
-    }
 
     private fun notificationsEnabled(uuid: String, status: Int) {
         if (status != BluetoothGatt.GATT_SUCCESS) {
             append(L("Lỗi bật notify: $status", "Notify error: $status"))
+            failPmp3("Notify subscription status=$status")
             return
         }
         if (linkProtocol == LinkProtocol.COBO && uuid == Cobo.NOTIFY_CHARACTERISTIC_UUID) {
@@ -785,15 +937,22 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
         val address = gatt?.device?.address ?: return
         val stored = settings.pairing(address)?.let(Persistence::pairing)
         pairing = stored
+        stored?.let { logSecrets.add(it.deviceID) }
         stored?.key?.let { logSecrets.add(it) }
         val s = PMP3Session(stored, Build.MODEL)
         session = s
         append(L("Notify 2A5A bật — bắt đầu bắt tay", "Notify 2A5A on — starting handshake"))
+        handshakeDeadline?.cancel()
+        handshakeDeadline = scope.launch {
+            delay(30_000)
+            failPmp3("Handshake deadline (30s diagnostic policy, not a protocol field)")
+        }
+        append("PMP3 identity=name ASCII <=20 bytes, no NUL/padding (format unverified); firmware unknown until exchange")
         apply(s.start())
     }
 
     private fun received(uuid: String, bytes: Bytes) {
-        append("RX ${Hex.encode(bytes)}")
+        append("RX char=$uuid len=${bytes.size} phase=${session?.phase} ${Hex.encode(bytes)}")
         val k = keyFetch
         val s = session
         if (uuid == Cobo.NOTIFY_CHARACTERISTIC_UUID && k != null) {
@@ -1263,6 +1422,7 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
         closeGatt()
         endServerLink(reconnect = false)
         userDisconnected = false
+        pmp3Failed = false
         linkProtocol = LinkProtocol.SPP
         sppDevice = device
         connectedName = runCatching { device.name }.getOrNull()
