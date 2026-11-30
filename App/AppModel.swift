@@ -23,8 +23,15 @@ final class AppModel {
     private(set) var destination: MKMapItem?
     private var appleRoute: AppleRouting.Result?
     var route: Route? { appleRoute?.navigation }
-    /// Draw the exact MapKit result, without rebuilding an overlay from converted coordinates.
-    var mapRoute: MKRoute? { appleRoute?.native }
+    private(set) var mapRoutePolyline: MKPolyline?
+    /// A reversible display preference for the mainland provider; guidance stays in GPS coordinates.
+    var mainlandMapAlignment = UserDefaults.standard.object(forKey: SettingsKey.mainlandMapAlignment) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(mainlandMapAlignment, forKey: SettingsKey.mainlandMapAlignment)
+            updateMapRoute()
+            vespa.note("Mainland map alignment preference=\(mainlandMapAlignment ? "on" : "off"); calculation coordinates unchanged")
+        }
+    }
     private(set) var navState: NavigationState?
     private(set) var isSimulating = false
     private(set) var simulatedPosition: Coordinate?
@@ -133,9 +140,15 @@ final class AppModel {
         let route = result.navigation
         let startGap = route.polyline.first.map { Geo.distance(origin, $0) } ?? 0
         let endGap = route.polyline.last.map { Geo.distance(destination, $0) } ?? 0
-        vespa.note(String(format: "Route provider=%@ points=%d steps=%d length=%.0fm startGap=%.0fm endGap=%.0fm; display=native MKRoute; decode=MKMultiPoint.getCoordinates; decoderDifference=%.1fm; no manual datum correction",
+        let aligned = MapDisplayProjection.applies(countryCode: result.countryCode, enabled: mainlandMapAlignment)
+        let shift = route.polyline.first.map { point in
+            Geo.distance(point, MapDisplayProjection.coordinate(point, countryCode: result.countryCode,
+                                                               enabled: mainlandMapAlignment))
+        } ?? 0
+        vespa.note(String(format: "Route provider=%@ points=%d steps=%d length=%.0fm startGap=%.0fm endGap=%.0fm; country=%@ display=%@ calculation=original SDK coordinates; decoderDifference=%.1fm displayShift=%.1fm",
                           route.provider, route.polyline.count, route.steps.count, route.distance, startGap, endGap,
-                          result.geometry.decoderDifferenceMeters))
+                          result.countryCode ?? "unknown", aligned ? "WGS84->GCJ02 (display only)" : "native",
+                          result.geometry.decoderDifferenceMeters, shift))
     }
 
     /// Routing errors in the app language (other errors come from iOS in the iPhone's language).
@@ -145,6 +158,17 @@ final class AppModel {
 
     private func setRoute(_ r: AppleRouting.Result?) {
         appleRoute = r
+        updateMapRoute()
+    }
+
+    private func updateMapRoute() {
+        mapRoutePolyline = appleRoute?.geometry.displayPolyline(countryCode: appleRoute?.countryCode,
+                                                                alignMainland: mainlandMapAlignment)
+    }
+
+    func mapDisplayCoordinate(_ coordinate: CLLocationCoordinate2D) -> CLLocationCoordinate2D {
+        MapDisplayProjection.coordinate(Coordinate(coordinate), countryCode: appleRoute?.countryCode,
+                                        enabled: mainlandMapAlignment).clCoordinate
     }
 
     // MARK: - Scooter data

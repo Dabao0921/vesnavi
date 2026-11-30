@@ -32,4 +32,15 @@ struct AppleRouteGeometry {
         polyline.getCoordinates(&values, range: NSRange(location: 0, length: count))
         return values.map { Coordinate(latitude: $0.latitude, longitude: $0.longitude) }
     }
+
+    /// Always project from the immutable calculation coordinates, never from a previous display
+    /// overlay. This prevents repeated planning/settings changes from adding a second offset.
+    func displayPolyline(countryCode: String?, alignMainland: Bool) -> MKPolyline {
+        guard MapDisplayProjection.applies(countryCode: countryCode, enabled: alignMainland) else { return polyline }
+        let points = coordinates.map { point in
+            let display = MapDisplayProjection.coordinate(point, countryCode: countryCode, enabled: alignMainland)
+            return MKMapPoint(CLLocationCoordinate2D(latitude: display.latitude, longitude: display.longitude))
+        }
+        return MKPolyline(points: points, count: points.count)
+    }
 }

@@ -10,6 +10,7 @@ struct SettingsView: View {
 
     var body: some View {
         @Bindable var ble = model.vespa
+        @Bindable var navigation = model
         @Bindable var speedLimits = model.speedLimits
         NavigationStack {
             Form {
@@ -64,6 +65,12 @@ struct SettingsView: View {
                     LabeledContent(L("Dịch vụ", "Service"), value: "Apple Maps")
                     LabeledContent(L("Loại đường", "Route profile"),
                                    value: L("Ô tô · tránh cao tốc và phí", "Driving · avoid highways and tolls"))
+                    Toggle(L("Căn tuyến tại Trung Quốc đại lục", "Mainland China map alignment"),
+                           isOn: $navigation.mainlandMapAlignment)
+                    Text(L("Chỉ áp dụng cho điểm đến ở Trung Quốc đại lục. Tắt nếu bản đồ của bạn đã căn đúng tuyến.",
+                           "Applies to mainland China destinations only. Turn off if your map already aligns routes correctly."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     if let fix = model.location.lastLocation {
                         LabeledContent(L("Độ chính xác GPS", "GPS accuracy"),
                                        value: String(format: "±%.0f m", fix.horizontalAccuracy))

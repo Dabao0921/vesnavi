@@ -72,6 +72,7 @@ targets:
     deploymentTarget: "13.0"
     sources:
       - App/AppleRouteGeometry.swift
+      - App/MapDisplayProjection.swift
       - NativeTests
     dependencies:
       - package: NavCore

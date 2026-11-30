@@ -10,6 +10,7 @@ enum AppleRouting {
         let native: MKRoute
         let navigation: Route
         let geometry: AppleRouteGeometry
+        let countryCode: String?
     }
 
     static func route(from: Coordinate, to destination: MKMapItem) async throws -> Result {
@@ -59,7 +60,25 @@ enum AppleRouting {
         steps.append(RouteStep(maneuver: .arrive, streetName: nil, pointIndex: points.count - 1))
         let navigation = RouteAnnotator.annotateRoundabouts(Route(polyline: points, steps: steps,
             distance: result.distance, duration: result.expectedTravelTime, provider: "Apple Maps"))
-        return Result(native: result, navigation: navigation, geometry: geometry)
+        let country = await countryCode(for: destination)
+        try Task.checkCancellation()
+        return Result(native: result, navigation: navigation, geometry: geometry, countryCode: country)
+    }
+
+    private static var cachedCountry: (coordinate: Coordinate, code: String)?
+
+    private static func countryCode(for destination: MKMapItem) async -> String? {
+        if let code = destination.placemark.isoCountryCode, !code.isEmpty { return code.uppercased() }
+        // Saved places recreate MKMapItems with coordinates only; resolve their country once.
+        let coordinate = Coordinate(destination.placemark.coordinate)
+        if let cachedCountry, cachedCountry.coordinate == coordinate { return cachedCountry.code }
+        let geocoder = CLGeocoder()
+        let placemarks = try? await withTaskCancellationHandler {
+            try await geocoder.reverseGeocodeLocation(CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
+        } onCancel: { geocoder.cancelGeocode() }
+        guard let code = placemarks?.first?.isoCountryCode?.uppercased(), !code.isEmpty else { return nil }
+        cachedCountry = (coordinate, code)
+        return code
     }
 
     private static func probe(_ points: [Coordinate], at index: Int, forward: Bool) -> Coordinate {

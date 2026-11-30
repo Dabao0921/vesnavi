@@ -42,6 +42,7 @@ enum DurationFormatter {
 enum SettingsKey {
     static let graphHopperKey = "graphHopperApiKey"
     static let graphHopperProfile = "graphHopperProfile"
+    static let mainlandMapAlignment = "mainlandMapAlignment"
     static let simulationSpeedKmh = "simulationSpeedKmh"
     static let keepScreenOn = "keepScreenOn"
     static let speedLimitSource = "speedLimitSource"

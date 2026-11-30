@@ -17,21 +17,21 @@ struct ContentView: View {
     var body: some View {
         Map(position: $camera) {
             UserAnnotation()
-            if let mapRoute = model.mapRoute {
-                MapPolyline(mapRoute)
+            if let polyline = model.mapRoutePolyline {
+                MapPolyline(polyline)
                     .stroke(Theme.accent, style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
             }
             if let dest = model.destination {
-                Marker(dest.name ?? L("Điểm đến", "Destination"), systemImage: "flag.checkered", coordinate: dest.placemark.coordinate)
+                Marker(dest.name ?? L("Điểm đến", "Destination"), systemImage: "flag.checkered", coordinate: model.mapDisplayCoordinate(dest.placemark.coordinate))
                     .tint(Theme.accent)
             }
             if let spot = model.places.parking, model.phase != .navigating {
                 if let accuracy = spot.accuracy, accuracy > 10 {
                     // How far off the saved spot may be.
-                    MapCircle(center: spot.coordinate, radius: accuracy)
+                    MapCircle(center: model.mapDisplayCoordinate(spot.coordinate), radius: accuracy)
                         .foregroundStyle(.blue.opacity(0.15))
                 }
-                Annotation(L("Xe đỗ", "Parked"), coordinate: spot.coordinate) {
+                Annotation(L("Xe đỗ", "Parked"), coordinate: model.mapDisplayCoordinate(spot.coordinate)) {
                     Text("P")
                         .font(.system(size: 15, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
@@ -41,7 +41,7 @@ struct ContentView: View {
                 }
             }
             if let p = model.simulatedPosition {
-                Annotation("", coordinate: p.clCoordinate) {
+                Annotation("", coordinate: model.mapDisplayCoordinate(p.clCoordinate)) {
                     Image(systemName: "scooter")
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.white)
@@ -96,7 +96,7 @@ struct ContentView: View {
         }
         .onChange(of: model.simulatedPosition) { _, p in
             guard let p else { return }
-            camera = .camera(MapCamera(centerCoordinate: p.clCoordinate, distance: 700, pitch: 45))
+            camera = .camera(MapCamera(centerCoordinate: model.mapDisplayCoordinate(p.clCoordinate), distance: 700, pitch: 45))
         }
         .tint(Theme.accent)
         // Dates, numbers and pickers follow the app language, sheets included.
