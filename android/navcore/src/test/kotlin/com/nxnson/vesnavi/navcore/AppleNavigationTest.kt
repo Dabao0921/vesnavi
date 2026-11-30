@@ -3,6 +3,20 @@ package com.nxnson.vesnavi.navcore
 import kotlin.test.*
 
 class AppleNavigationTest {
+    @Test fun stepMappingDoesNotMistakeRevisitedJunctionForDeparture() {
+        val points = listOf(Fixtures.p0, Fixtures.p1, Fixtures.p2, Fixtures.p0, Fixtures.p4)
+        val cumulative = Geo.cumulativeDistances(points)
+        assertEquals(0, RouteAnnotator.stepIndex(Fixtures.p0, points, 0, 0.0))
+        assertEquals(3, RouteAnnotator.stepIndex(Fixtures.p0, points, 0, cumulative[3]))
+        assertEquals(3, RouteAnnotator.stepIndex(Fixtures.p0, points, 1, 0.0))
+    }
+
+    @Test fun stepMappingRejectsUnrelatedGeometryOrInvalidCursor() {
+        assertNull(RouteAnnotator.stepIndex(Fixtures.p4, listOf(Fixtures.p0, Fixtures.p1), 0, 0.0))
+        assertNull(RouteAnnotator.stepIndex(Fixtures.p0, emptyList(), 0, 0.0))
+        assertNull(RouteAnnotator.stepIndex(Fixtures.p0, listOf(Fixtures.p0), -1, 0.0))
+    }
+
     @Test fun freshFixBoundaries() {
         assertTrue(LocationFixPolicy.isUsable(5.0, 0.0))
         assertTrue(LocationFixPolicy.isUsable(50.0, 5.0))

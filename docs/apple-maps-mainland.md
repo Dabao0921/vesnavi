@@ -55,7 +55,7 @@ evidence. Existing provider/parser and Bluetooth regression suites remain.
 
 New regression cases cover stale/coarse/invalid fixes, Chinese/English/Vietnamese
 turn wording, road-name false positives, preserved native instructions, off-route
-progress and false arrival. CI compiles the complete iOS application. Native map
+progress, false arrival and instruction indexing at revisited junctions. CI compiles the complete iOS application. Native map
 rendering, mainland route availability, arrow timing and real GPS accuracy still
 require a road test; compilation/unit tests are not substitutes for that.
 

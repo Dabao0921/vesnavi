@@ -5,6 +5,19 @@ public enum RouteAnnotator {
     /// How far before the entry / after the exit we look to get a stable road direction.
     static let probeMeters = 25.0
 
+    /// Associate a written instruction's start with the route. Revisited intersections can have
+    /// identical coordinates: use the provider's traveled distance to resolve that ambiguity.
+    public static func stepIndex(at position: Coordinate, polyline: [Coordinate], minimumIndex: Int,
+                                 expectedDistance: Double) -> Int? {
+        guard minimumIndex >= 0, minimumIndex < polyline.count, expectedDistance.isFinite else { return nil }
+        let cumulative = Geo.cumulativeDistances(polyline)
+        let candidates = (minimumIndex..<polyline.count).map { (index: $0, distance: Geo.distance(position, polyline[$0])) }
+        guard let nearest = candidates.map({ $0.distance }).min(), nearest <= 10 else { return nil }
+        return candidates.filter { $0.distance <= nearest + 0.25 }.min {
+            abs(cumulative[$0.index] - expectedDistance) < abs(cumulative[$1.index] - expectedDistance)
+        }?.index
+    }
+
     /// Fills `exitTurnDegrees` for roundabout steps: the direction of the road we leave on,
     /// relative to the road we arrive on. The exit point is where the next step starts
     /// (OSRM "exit roundabout", GraphHopper's next instruction).

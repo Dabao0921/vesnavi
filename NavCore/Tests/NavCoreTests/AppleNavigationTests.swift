@@ -2,6 +2,20 @@ import XCTest
 @testable import NavCore
 
 final class AppleNavigationTests: XCTestCase {
+    func testStepMappingDoesNotMistakeRevisitedJunctionForDeparture() {
+        let points = [Fixtures.p0, Fixtures.p1, Fixtures.p2, Fixtures.p0, Fixtures.p4]
+        let cumulative = Geo.cumulativeDistances(points)
+        XCTAssertEqual(RouteAnnotator.stepIndex(at: Fixtures.p0, polyline: points, minimumIndex: 0, expectedDistance: 0), 0)
+        XCTAssertEqual(RouteAnnotator.stepIndex(at: Fixtures.p0, polyline: points, minimumIndex: 0, expectedDistance: cumulative[3]), 3)
+        XCTAssertEqual(RouteAnnotator.stepIndex(at: Fixtures.p0, polyline: points, minimumIndex: 1, expectedDistance: 0), 3)
+    }
+
+    func testStepMappingRejectsUnrelatedGeometryOrInvalidCursor() {
+        XCTAssertNil(RouteAnnotator.stepIndex(at: Fixtures.p4, polyline: [Fixtures.p0, Fixtures.p1], minimumIndex: 0, expectedDistance: 0))
+        XCTAssertNil(RouteAnnotator.stepIndex(at: Fixtures.p0, polyline: [], minimumIndex: 0, expectedDistance: 0))
+        XCTAssertNil(RouteAnnotator.stepIndex(at: Fixtures.p0, polyline: [Fixtures.p0], minimumIndex: -1, expectedDistance: 0))
+    }
+
     func testFreshFixBoundaries() {
         XCTAssertTrue(LocationFixPolicy.isUsable(accuracy: 5, age: 0))
         XCTAssertTrue(LocationFixPolicy.isUsable(accuracy: 50, age: 5))

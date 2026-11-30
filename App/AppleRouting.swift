@@ -23,17 +23,23 @@ enum AppleRouting {
         try Task.checkCancellation()
         guard let result = response.routes.first else { throw RoutingError.noRoute }
         let points = coordinates(result.polyline)
-        guard points.count >= 2 else { throw RoutingError.invalidResponse }
+        guard points.count >= 2, points.allSatisfy({ CLLocationCoordinate2DIsValid($0.clCoordinate) }),
+              result.distance.isFinite, result.distance >= 0,
+              result.expectedTravelTime.isFinite, result.expectedTravelTime >= 0 else {
+            throw RoutingError.invalidResponse
+        }
 
         var steps = [RouteStep(maneuver: .depart, streetName: nil, pointIndex: 0)]
         var cursor = 0
+        var traveled = 0.0
         for step in result.steps {
+            guard step.distance.isFinite, step.distance >= 0 else { throw RoutingError.invalidResponse }
+            defer { traveled += step.distance }
             guard let start = coordinates(step.polyline).first else { continue }
-            // Ordered lookup matters when a route visits an intersection more than once.
-            let index = (cursor..<points.count).min {
-                Geo.distance(points[$0], start) < Geo.distance(points[$1], start)
-            } ?? cursor
-            guard Geo.distance(points[index], start) <= 10 else { throw RoutingError.invalidResponse }
+            guard let index = RouteAnnotator.stepIndex(at: start, polyline: points, minimumIndex: cursor,
+                                                       expectedDistance: traveled) else {
+                throw RoutingError.invalidResponse
+            }
             cursor = index
             guard index > 0, index < points.count - 1, !step.instructions.isEmpty else { continue }
             let before = probe(points, at: index, forward: false)

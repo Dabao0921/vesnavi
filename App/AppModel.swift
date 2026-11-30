@@ -107,6 +107,8 @@ final class AppModel {
         errorMessage = nil
         do {
             guard let here = await location.navigationFix() else {
+                if let fix = location.lastLocation { logGPS(fix, accepted: false, force: true) }
+                vespa.note("GPS: no usable fix for route planning")
                 throw gpsError
             }
             guard revision == routeRevision, !Task.isCancelled else { return }
@@ -239,6 +241,8 @@ final class AppModel {
             guard let self else { return }
             do {
                 guard let fix = await self.location.navigationFix() else {
+                    if let last = self.location.lastLocation { self.logGPS(last, accepted: false, force: true) }
+                    self.vespa.note("GPS: no usable fix for navigation start")
                     throw self.gpsError
                 }
                 guard revision == self.routeRevision, !Task.isCancelled else { return }

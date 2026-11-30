@@ -208,6 +208,17 @@ object RouteAnnotator {
     /** How far before the entry / after the exit we look to get a stable road direction. */
     private const val PROBE_METERS = 25.0
 
+    /** Match instruction geometry without confusing a repeated junction with departure. */
+    fun stepIndex(position: Coordinate, polyline: List<Coordinate>, minimumIndex: Int, expectedDistance: Double): Int? {
+        if (minimumIndex !in polyline.indices || !expectedDistance.isFinite()) return null
+        val cumulative = Geo.cumulativeDistances(polyline)
+        val candidates = (minimumIndex until polyline.size).map { it to Geo.distance(position, polyline[it]) }
+        val nearest = candidates.minOfOrNull { it.second } ?: return null
+        if (nearest > 10) return null
+        return candidates.filter { it.second <= nearest + 0.25 }
+            .minByOrNull { abs(cumulative[it.first] - expectedDistance) }?.first
+    }
+
     /**
      * Fills `exitTurnDegrees` for roundabout steps: the direction of the road we leave on,
      * relative to the road we arrive on. The exit point is where the next step starts.
