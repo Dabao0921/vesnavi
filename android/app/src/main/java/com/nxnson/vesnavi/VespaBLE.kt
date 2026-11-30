@@ -534,6 +534,7 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
 
     private fun failPmp3(reason: String) {
         if (linkProtocol != LinkProtocol.PMP3 || pmp3Failed) return
+        session?.abort(reason)
         pmp3Failed = true
         autoConnectOnDiscovery = false
         append("PMP3 failed: $reason; disconnecting, automatic retry suspended until manual Connect")
@@ -552,9 +553,8 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
             }
             PMP3Session.Event.NewPairingRequested ->
                 append(L("🔑 Xe yêu cầu ghép đôi mới — nếu màn hình xe hỏi, hãy bấm xác nhận", "🔑 Scooter asks for a new pairing — confirm on the TFT if asked"))
-            is PMP3Session.Event.AuthResult -> append(
-                if (event.success) "PMP3 result nonzero (meaning unverified); waiting for acceptance"
-                else "PMP3 result all-zero: rejected",
+            is PMP3Session.Event.AuthStatus -> append(
+                "PMP3 status len=${event.bytes.size} payloadAllZero=${event.bytes.drop(2).all { it == 0 }} meaning=UNVERIFIED; observing until original handshake deadline; no auth granted, no extra TX",
             )
             is PMP3Session.Event.Failed -> failPmp3(event.reason)
             PMP3Session.Event.Authenticated -> append(L("✅ Xe chấp nhận thiết bị", "✅ Scooter accepted the phone"))
