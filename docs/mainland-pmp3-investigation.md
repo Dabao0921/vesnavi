@@ -1,6 +1,6 @@
 # Mainland Vespa 180 Tech PMP3 investigation
 
-Current implementation: [PMP3 compatibility v3](pmp3-v3-compatibility.md). The sections below preserve the chronological v1/v2 investigation; the v3 document supersedes their status interpretation, readiness and heartbeat policies. Successful mainland first pairing is NOT established. V2 is not a demonstrated pairing fix. No firmware changes, vehicle-control messages, auth bypass or map changes.
+Current implementation: [upstream iOS baseline v4](pmp3-ios-baseline.md). The sections below and the v3 document preserve historical investigations; Android-derived timing, firmware gating and heartbeat changes have been withdrawn at the user's instruction. The original iOS app's observed vehicle navigation-page transition is partial interoperability evidence. Successful mainland first pairing and arrows are NOT established. No firmware changes, vehicle-control messages, auth bypass or map changes.
 
 ## Evidence and limits
 

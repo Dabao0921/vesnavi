@@ -40,9 +40,10 @@ public final class PMP3Session {
     }
     public private(set) var phase: Phase = .idle
     public private(set) var isAuthenticated = false
-    /// 45 byte 4 is ignition/power status in the Android reference, not auth or navigation acknowledgement.
-    public private(set) var isDashboardOn = false
-    public private(set) var isInitialized = false
+    /// The upstream iOS client uses 45 byte 4 as its dashboard status.
+    /// Report it separately; this notification alone is not authentication evidence.
+    public private(set) var dashboardStatusActive = false
+    public private(set) var hasFirmwareInfo = false
     public var canSendNavigation: Bool { isAuthenticated && isReady && pairing.key?.count == 8 }
 
     public let phoneName: String
@@ -51,7 +52,6 @@ public final class PMP3Session {
     private let makeKey: () -> [UInt8]
     private var variant: UInt8 = 0
     private var firmware = ""
-    private var initializationStage = 0
     private var pendingPairingEvent: Bool
     private var authenticationWrite: [UInt8]?
     private var authenticationWriteSubmitted = false
@@ -70,9 +70,8 @@ public final class PMP3Session {
     public func start() -> Output {
         isReady = false
         isAuthenticated = false
-        isDashboardOn = false
-        isInitialized = false
-        initializationStage = 0
+        dashboardStatusActive = false
+        hasFirmwareInfo = false
         authenticationWrite = nil
         authenticationWriteSubmitted = false
         phase = .identifying
@@ -94,7 +93,8 @@ public final class PMP3Session {
         var out = Output()
         func has(_ prefix: [UInt8]) -> Bool { b.starts(with: prefix) }
         func control(_ tag: UInt8) -> Bool {
-            b.count >= 4 && b.starts(with: [0,0,0,tag]) && b.dropFirst(4).allSatisfy { $0 == 0 }
+            // Upstream iOS matches prefixes; trailing fields remain uninterpreted.
+            b.starts(with: [0,0,0,tag])
         }
 
         if control(0x0E) {
@@ -130,32 +130,30 @@ public final class PMP3Session {
             authenticationWriteSubmitted = false
         } else if has([0x00, 0x01]) {
             guard b.count > 2 else { return fail("Truncated auth result") }
-            // Android candidate comparison, 2026-11-30: zero payload is failure;
-            // nonzero is the saved-key proof result. See the evidence ledger.
+            // Upstream iOS logs this result without forcing disconnect. Before
+            // our own key exchange, retain it as unconfirmed status, not acceptance.
             out.events.append(.authStatus(b))
-            if b.dropFirst(2).allSatisfy({ $0 == 0 }) {
+            if b.dropFirst(2).allSatisfy({ $0 == 0 }), authenticationWriteSubmitted {
                 var rejected = fail("Authentication rejected (all-zero 0001 result)")
                 rejected.events.insert(.authStatus(b), at: 0)
                 return rejected
             }
-            if !isAuthenticated {
-                guard phase == .authenticating,
-                      authenticationWriteSubmitted, pairing.key?.count == 8 else {
-                    return fail("Auth result without a submitted key exchange/proof")
-                }
+            if !isAuthenticated, phase == .authenticating,
+               authenticationWriteSubmitted, pairing.key?.count == 8,
+               b.dropFirst(2).contains(where: { $0 != 0 }) {
                 accept(into: &out)
             }
         } else if control(0x4F) {
             if !isAuthenticated {
                 guard phase == .authenticating,
                       authenticationWriteSubmitted, pairing.key?.count == 8 else {
-                    return fail("Pair acceptance without a submitted key exchange/proof")
+                    return Output(events: [.unhandled(b)])
                 }
                 accept(into: &out)
             }
         } else if has([0x45]) {
             guard b.count >= 5 else { return fail("Truncated dashboard status") }
-            isDashboardOn = b[4] == 1
+            dashboardStatusActive = b[4] == 1
             updateReadiness(into: &out, report: true)
         } else if has([0x00, 0x03]) {
             out.writes.append([0x00, 0x03, 0x41] + [UInt8](repeating: 0, count: 13))
@@ -164,21 +162,14 @@ public final class PMP3Session {
         } else if has([0x44, 0x34]) {
             guard b.count >= 3 else { return fail("Truncated variant response") }
             variant = b[2]
-            initializationStage = 1
-            isInitialized = false
-            updateReadiness(into: &out)
             out.writes.append([0x44, 0x38])
         } else if has([0x44, 0x38]) {
             guard b.count >= 4 else { return fail("Truncated firmware response") }
-            guard initializationStage == 1 else { return Output(events: [.unhandled(b)]) }
             firmware = Self.version(b)
-            initializationStage = 2
             out.writes.append([0x44, 0x39])
         } else if has([0x44, 0x39]) {
             guard b.count >= 4 else { return fail("Truncated hardware response") }
-            guard initializationStage == 2 else { return Output(events: [.unhandled(b)]) }
-            initializationStage = 3
-            isInitialized = true
+            hasFirmwareInfo = !firmware.isEmpty
             out.events.append(.firmware(variant: variant, firmware: firmware, hardware: Self.version(b)))
             updateReadiness(into: &out)
         } else if b.count >= 3, b[0] == 0x4B, b[1] == 0x4C || b[1] == 0x53 {
@@ -207,7 +198,9 @@ public final class PMP3Session {
     }
 
     private func updateReadiness(into out: inout Output, report: Bool = false) {
-        let ready = isAuthenticated && isInitialized && isDashboardOn
+        // Preserve the upstream 45 status path. Firmware exchange is diagnostic,
+        // not an additional required gate in the upstream iOS implementation.
+        let ready = isAuthenticated && dashboardStatusActive
         if ready != isReady || report { out.events.append(.ready(ready)) }
         isReady = ready
         if isAuthenticated { phase = ready ? .ready : .accepted }
@@ -217,13 +210,13 @@ public final class PMP3Session {
         phase = .failed
         isAuthenticated = false
         isReady = false
-        isInitialized = false
+        hasFirmwareInfo = false
         authenticationWrite = nil
         authenticationWriteSubmitted = false
         return Output(events: [.failed(reason)])
     }
 
-    /// Android reference: scheduled every 3s after initialization, only with ignition off.
+    /// Upstream iOS sends this once ~3s after dashboard readiness.
     public static let heartbeat: [UInt8] = [0x48, 0x42]
 
     private static func version(_ b: [UInt8]) -> String {

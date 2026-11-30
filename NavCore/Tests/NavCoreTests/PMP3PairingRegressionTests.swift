@@ -22,8 +22,8 @@ final class PMP3PairingRegressionTests: XCTestCase {
         submitted(s, [0x44,0x38,2,60])
         _ = s.handle([0x44,0x39,2,0])
     }
-    func testRecordedMainlandRejectionForTwoIdentities() {
-        // Private trace lengths, synthetic IDs. No successful pairing is implied.
+    func testRecordedPreExchangeStatusForTwoIdentities() {
+        // Actual frame lengths, synthetic IDs. No proof/key was submitted.
         for millis in [UInt64(1), UInt64(2)] {
             let s = PMP3Session(pairing: nil, phoneName: "iPhone", millis: millis)
             XCTAssertEqual(s.start().writes.first?.count, 8)
@@ -31,18 +31,20 @@ final class PMP3PairingRegressionTests: XCTestCase {
                            [[0,0x0E,0x69,0x50,0x68,0x6F,0x6E,0x65]])
             let status: [UInt8] = [0,1] + Array(repeating: 0, count: 17)
             let out = s.handle(status)
-            XCTAssertTrue(out.events.contains(.authStatus(status)))
-            XCTAssertTrue(out.writes.isEmpty); XCTAssertEqual(s.phase, .failed)
+            XCTAssertEqual(out.events, [.authStatus(status)])
+            XCTAssertTrue(out.writes.isEmpty); XCTAssertEqual(s.phase, .awaitingPairing)
             XCTAssertNil(s.pairing.key)
-            _ = s.handle(on); _ = s.handle([0,0,0,0x0F]); _ = s.handle([0,0,0,0x4F])
-            XCTAssertFalse(s.isAuthenticated); XCTAssertFalse(s.canSendNavigation)
+            _ = s.handle(on); XCTAssertFalse(s.isAuthenticated); XCTAssertFalse(s.canSendNavigation)
+            _ = s.abort("Handshake deadline")
+            XCTAssertTrue(s.handle([0,0,0,0x0F]).writes.isEmpty)
         }
     }
+
     func testReportedReadyWithoutKeyCannotSendNavigation() {
         // Latest export: key=nil, Ready, repeated C6, no handshake.
-        // Ignition input below is synthetic coverage of the original Ready defect.
+        // Status input below is synthetic coverage; it does not prove the vehicle ignored C6.
         let s = session(); _ = s.start(); _ = s.handle(on)
-        XCTAssertTrue(s.isDashboardOn); XCTAssertNil(s.pairing.key)
+        XCTAssertTrue(s.dashboardStatusActive); XCTAssertNil(s.pairing.key)
         XCTAssertFalse(s.isReady); XCTAssertFalse(s.canSendNavigation)
     }
     func testStoredCandidateKeyAndIgnitionAreNotAuthentication() {
@@ -54,13 +56,13 @@ final class PMP3PairingRegressionTests: XCTestCase {
         XCTAssertEqual(submitted(s, [0,0,0,0x0F]).writes, [[0,1] + key])
         _ = s.handle(on); XCTAssertFalse(s.canSendNavigation)
         _ = s.handle([0,0,0,0x4F]); XCTAssertTrue(s.isAuthenticated)
-        XCTAssertFalse(s.canSendNavigation, "Earlier ignition does not authorize TX")
+        XCTAssertTrue(s.canSendNavigation, "Confirmed exchange plus reported 45 status is sufficient")
         initialize(s)
         _ = s.handle(on); XCTAssertTrue(s.canSendNavigation)
     }
     func testQueuedButUnsubmittedKeyCannotAuthenticate() {
         let s = session(); _ = s.start(); _ = s.handle([0,0,0,0x0F])
-        _ = s.handle([0,0,0,0x4F]); XCTAssertEqual(s.phase, .failed)
+        _ = s.handle([0,0,0,0x4F]); XCTAssertFalse(s.isAuthenticated)
     }
     func testSavedKeyReconnectUsesNonzeroProofResult() {
         let s = session(PMP3Pairing(deviceID: id, key: key)); _ = s.start()
@@ -77,7 +79,7 @@ final class PMP3PairingRegressionTests: XCTestCase {
             _ = s.handle([0,0,0x11,0x22,0x33,0x44])
             if wrong { s.markWriteSubmitted([0,1] + key) }
             _ = s.handle([0,1,1]); XCTAssertFalse(s.isAuthenticated)
-            XCTAssertEqual(s.phase, .failed)
+            XCTAssertFalse(s.canSendNavigation)
         }
     }
     func testBothReferenceSuccessFormsRequireAnActualExchange() {
@@ -89,21 +91,22 @@ final class PMP3PairingRegressionTests: XCTestCase {
             _ = known.handle(response); XCTAssertTrue(known.isAuthenticated)
         }
     }
-    func testUnsolicitedSuccessAndMissingKeyFailClosed() {
+    func testUnsolicitedSuccessCannotAuthorizeAndMissingKeyCannotProve() {
         for b in [[UInt8](arrayLiteral: 0,1,1), [0,0,0,0x4F], [0,0,0x11,0x22,0x33,0x44]] {
             let s = session(); _ = s.start(); XCTAssertTrue(s.handle(b).writes.isEmpty)
-            XCTAssertEqual(s.phase, .failed); XCTAssertFalse(s.canSendNavigation)
+            XCTAssertFalse(s.isAuthenticated); XCTAssertFalse(s.canSendNavigation)
         }
     }
+
     func testPowerOffRevokesNavigationButRetainsAuthentication() {
         let s = paired(); XCTAssertTrue(s.canSendNavigation)
         _ = s.handle([0x45,0,0,0,0])
-        XCTAssertTrue(s.isAuthenticated); XCTAssertFalse(s.isDashboardOn)
+        XCTAssertTrue(s.isAuthenticated); XCTAssertFalse(s.dashboardStatusActive)
         XCTAssertFalse(s.canSendNavigation)
     }
     func testRejectionAfterReadyRevokesAndIgnoresLateReady() {
         let s = paired(); _ = s.handle([0,1,0]); _ = s.handle(on)
-        _ = s.handle([0,0,0,0x4F]); XCTAssertEqual(s.phase, .failed)
+        _ = s.handle([0,0,0,0x4F]); XCTAssertFalse(s.isAuthenticated)
         XCTAssertFalse(s.canSendNavigation)
     }
     func testAbortAndRestartRequireNewProof() {
@@ -121,28 +124,49 @@ final class PMP3PairingRegressionTests: XCTestCase {
             XCTAssertEqual(s.phase, .failed)
         }
     }
-    func testNonzeroPaddingCannotForgeControlMessage() {
+    func testUpstreamIOSPrefixMatchingPreservesUnknownTrailers() {
         let s = session(); _ = s.start()
-        XCTAssertTrue(s.handle([0,0,0,0x0F,0x99]).writes.isEmpty)
-        submitted(s, [0,0,0,0x0F])
+        XCTAssertEqual(s.handle([0,0,0,0x0E,0x99]).writes.first, [0,0x0E] + Array("iPhone".utf8))
+        let pair = s.handle([0,0,0,0x0F,0x99])
+        XCTAssertEqual(pair.writes, [[0,1] + key])
         _ = s.handle([0,0,0,0x4F,0x99]); XCTAssertFalse(s.isAuthenticated)
-        _ = s.handle([0,0,0,0x4F] + Array(repeating: 0, count: 12))
-        XCTAssertTrue(s.isAuthenticated)
+        pair.writes.forEach { s.markWriteSubmitted($0) }
+        _ = s.handle([0,0,0,0x4F,0x99]); XCTAssertTrue(s.isAuthenticated)
     }
+
     func testPhoneNameAndIdentityWireRulesRemainUnchanged() {
         XCTAssertEqual(PMP3.makeDeviceID(millis: 0x19A_2B3C_4D5E), [0,0,0x19,0xA2,0xB3,0xC4,0xD5,0x0E])
         let s = PMP3Session(pairing: nil, phoneName: "é中🙂" + String(repeating: "x", count: 30))
         _ = s.start(); let name = s.handle([0,0,0,0x0E]).writes[0]
         XCTAssertEqual(name.count, 22); XCTAssertEqual(name[2], 0x65)
     }
-    func testAuthenticationAndPowerStillNeedInitialization() {
+    func testUpstreamIOSDoesNotRequireFirmwareBeforeNavigation() {
         let s = session(); _ = s.start(); submitted(s, [0,0,0,0x0F])
         _ = s.handle([0,0,0,0x4F]); _ = s.handle(on)
-        XCTAssertFalse(s.isInitialized); XCTAssertFalse(s.canSendNavigation)
+        XCTAssertFalse(s.hasFirmwareInfo); XCTAssertTrue(s.canSendNavigation)
         initialize(s); XCTAssertTrue(s.canSendNavigation)
     }
-    func testUnsolicitedHardwareCannotCompleteInitialization() {
+
+    func testHardwareInformationAloneCannotAuthorize() {
         let s = session(); _ = s.start(); _ = s.handle([0x44,0x39,2,0])
-        XCTAssertFalse(s.isInitialized); XCTAssertFalse(s.canSendNavigation)
+        XCTAssertFalse(s.hasFirmwareInfo); XCTAssertFalse(s.canSendNavigation)
     }
+    func testRealPairingRequestCanFollowPreExchangeStatus() {
+        // Synthetic continuation, not an observed successful mainland pairing.
+        let s = session(); _ = s.start(); _ = s.handle([0,0,0,0x0E])
+        _ = s.handle([0,1] + Array(repeating: 0, count: 17))
+        XCTAssertEqual(submitted(s, [0,0,0,0x0F]).writes, [[0,1] + key])
+        _ = s.handle([0,0,0,0x4F]); _ = s.handle(on)
+        XCTAssertTrue(s.canSendNavigation)
+    }
+    func testIOSBaselineNavigationPacketVectors() {
+        // Public upstream iOS packet format and default test road name.
+        let right = PMP3.dashPacket(icon: 6, distanceToTurn: 50, distanceToDestination: 1550,
+                                   minutesToDestination: 5, roadName: "Lê Lợi")
+        XCTAssertEqual(Hex.encode(right), "55 01 05 C6 01 06 00 00 00 FF FF FF 00 03 00 05 00 06 0E 00 00 32 00 04 4C 65 20 4C 6F 69 00")
+        let left = PMP3.dashPacket(icon: 11, distanceToTurn: 200, distanceToDestination: 1700,
+                                  minutesToDestination: 5, roadName: "Lê Lợi")
+        XCTAssertEqual(Hex.encode(left), "55 01 05 C6 01 0B 00 00 00 FF FF FF 00 03 00 05 00 06 A4 00 00 C8 00 04 4C 65 20 4C 6F 69 00")
+    }
+
 }

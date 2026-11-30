@@ -266,9 +266,9 @@ class PMP3Session(
         private set
     var isAuthenticated = false
         private set
-    var isDashboardOn = false
+    var dashboardStatusActive = false
         private set
-    var isInitialized = false
+    var hasFirmwareInfo = false
         private set
     val canSendNavigation get() = isAuthenticated && isReady && pairing.key?.size == 8
     private var authenticationWrite: Bytes? = null
@@ -280,16 +280,14 @@ class PMP3Session(
         private set
     private var variant = 0
     private var firmware = ""
-    private var initializationStage = 0
     private var pendingPairingEvent = pairing == null
 
     /** First write after notifications are enabled: our 8-byte client ID, unframed. */
     fun start(): Output {
         isReady = false
         isAuthenticated = false
-        isDashboardOn = false
-        isInitialized = false
-        initializationStage = 0
+        dashboardStatusActive = false
+        hasFirmwareInfo = false
         authenticationWrite = null
         authenticationWriteSubmitted = false
         phase = Phase.IDENTIFYING
@@ -306,7 +304,7 @@ class PMP3Session(
     fun handle(b: Bytes): Output {
         if (phase == Phase.IDLE || phase == Phase.FAILED) return Output()
         fun has(vararg prefix: Int) = b.size >= prefix.size && prefix.indices.all { b[it] == prefix[it] }
-        fun control(tag: Int) = has(0, 0, 0, tag) && b.drop(4).all { it == 0 }
+        fun control(tag: Int) = has(0, 0, 0, tag) // Mechanical port of upstream iOS prefix matching.
         val writes = mutableListOf<Bytes>()
         val events = mutableListOf<Event>()
 
@@ -347,18 +345,15 @@ class PMP3Session(
             }
             has(0x00, 0x01) -> {
                 if (b.size <= 2) return fail("Truncated auth result")
-                // Android candidate comparison: zero fails, nonzero is saved-key auth.
+                // iOS baseline: observe pre-exchange status without granting auth.
                 events += Event.AuthStatus(b)
-                if (b.drop(2).all { it == 0 }) {
+                if (b.drop(2).all { it == 0 } && authenticationWriteSubmitted) {
                     return fail("Authentication rejected (all-zero 0001 result)").let {
                         it.copy(events = listOf(Event.AuthStatus(b)) + it.events)
                     }
                 }
-                if (!isAuthenticated) {
-                    if (phase != Phase.AUTHENTICATING ||
-                        !authenticationWriteSubmitted || pairing.key?.size != 8) {
-                        return fail("Auth result without a submitted key exchange/proof")
-                    }
+                if (!isAuthenticated && phase == Phase.AUTHENTICATING &&
+                    authenticationWriteSubmitted && pairing.key?.size == 8 && b.drop(2).any { it != 0 }) {
                     isAuthenticated = true
                     phase = Phase.ACCEPTED
                     events += Event.Authenticated
@@ -369,7 +364,7 @@ class PMP3Session(
                 if (!isAuthenticated) {
                     if (phase != Phase.AUTHENTICATING ||
                         !authenticationWriteSubmitted || pairing.key?.size != 8) {
-                        return fail("Pair acceptance without a submitted key exchange/proof")
+                        return Output(events = listOf(Event.Unhandled(b)))
                     }
                     isAuthenticated = true
                     phase = Phase.ACCEPTED
@@ -379,7 +374,7 @@ class PMP3Session(
             }
             has(0x45) -> {
                 if (b.size < 5) return fail("Truncated dashboard status")
-                isDashboardOn = b[4] == 1
+                dashboardStatusActive = b[4] == 1
                 updateReadiness(events, report = true)
             }
             has(0x00, 0x03) -> writes += listOf(0x00, 0x03, 0x41) + List(13) { 0 }
@@ -387,23 +382,16 @@ class PMP3Session(
             has(0x44, 0x34) -> {
                 if (b.size < 3) return fail("Truncated variant response")
                 variant = b[2]
-                initializationStage = 1
-                isInitialized = false
-                updateReadiness(events)
                 writes += listOf(0x44, 0x38)
             }
             has(0x44, 0x38) -> {
                 if (b.size < 4) return fail("Truncated firmware response")
-                if (initializationStage != 1) return Output(events = listOf(Event.Unhandled(b)))
                 firmware = version(b)
-                initializationStage = 2
                 writes += listOf(0x44, 0x39)
             }
             has(0x44, 0x39) -> {
                 if (b.size < 4) return fail("Truncated hardware response")
-                if (initializationStage != 2) return Output(events = listOf(Event.Unhandled(b)))
-                initializationStage = 3
-                isInitialized = true
+                hasFirmwareInfo = firmware.isNotEmpty()
                 events += Event.Firmware(variant, firmware, version(b))
                 updateReadiness(events)
             }
@@ -422,7 +410,7 @@ class PMP3Session(
     }
 
     private fun updateReadiness(events: MutableList<Event>, report: Boolean = false) {
-        val ready = isAuthenticated && isInitialized && isDashboardOn
+        val ready = isAuthenticated && dashboardStatusActive
         if (ready != isReady || report) events += Event.Ready(ready)
         isReady = ready
         if (isAuthenticated) phase = if (ready) Phase.READY else Phase.ACCEPTED
@@ -432,14 +420,14 @@ class PMP3Session(
         phase = Phase.FAILED
         isAuthenticated = false
         isReady = false
-        isInitialized = false
+        hasFirmwareInfo = false
         authenticationWrite = null
         authenticationWriteSubmitted = false
         return Output(events = listOf(Event.Failed(reason)))
     }
 
     companion object {
-        /** Android reference: every 3s after initialization, only with ignition off. */
+        /** Upstream iOS sends this once ~3s after dashboard readiness. */
         val heartbeat: Bytes = listOf(0x48, 0x42)
 
         private fun version(b: Bytes) = if (b.size >= 4) "${b[2]}.${b[3]}" else "?"

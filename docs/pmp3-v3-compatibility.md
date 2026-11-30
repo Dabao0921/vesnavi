@@ -1,5 +1,9 @@
 # PMP3 compatibility v3
 
+Historical build 10. Superseded by [the upstream iOS baseline v4](pmp3-ios-baseline.md)
+after the user's request to remove Android-derived timing, firmware gating and
+heartbeat assumptions. This document is not the current implementation contract.
+
 Full VesNavi app, existing map/navigation services and PMP2 code retained. Mainland
 180 Tech successful authentication and displayed arrows are **not yet verified**.
 This document describes implemented safeguards and reference evidence, not a
