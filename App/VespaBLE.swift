@@ -136,6 +136,16 @@ final class VespaBLE: NSObject, DashboardSink {
     @ObservationIgnored private var keyRetry: Task<Void, Never>?
     @ObservationIgnored private var queue: [[UInt8]] = []
     @ObservationIgnored private var writeInFlight = false
+    @ObservationIgnored private var pendingPMP3Service: CBService?
+    @ObservationIgnored private var deviceInfoReads: [CBCharacteristic] = []
+    @ObservationIgnored private var deviceInfoDeadline: Task<Void, Never>?
+    private static let deviceInfoIDs = ["2A29", "2A24", "2A26", "2A27", "2A28"]
+    @ObservationIgnored private var pmp3Failed = false
+    @ObservationIgnored private var handshakeDeadline: Task<Void, Never>?
+    @ObservationIgnored private var writeDeadline: Task<Void, Never>?
+    @ObservationIgnored private var writeStarted: TimeInterval?
+    @ObservationIgnored private var inFlightLength = 0
+    @ObservationIgnored private var lastLogTick = ProcessInfo.processInfo.systemUptime
     @ObservationIgnored private var pmp3KeepAlive: Task<Void, Never>?
 
     // Server side (Cobo data link).
@@ -257,11 +267,12 @@ final class VespaBLE: NSObject, DashboardSink {
             append(L("Đang có link dữ liệu với xe — bỏ qua lệnh kết nối (bấm Ngắt trước nếu muốn làm lại)", "Data link already active — connect ignored (tap Disconnect first to start over)"))
             return
         }
-        if p.identifier == peripheral?.identifier, p.state == .connected || p.state == .connecting {
+        if p.identifier == peripheral?.identifier, p.state != .disconnected {
             append(L("Đang kết nối / đã kết nối \(p.name ?? "") — bỏ qua lệnh kết nối trùng", "Already connecting/connected \(p.name ?? "") — duplicate connect ignored"))
             return
         }
         userDisconnected = false
+        pmp3Failed = false
         endServerLink(reconnect: false)
         peripheral = p
         p.delegate = self
@@ -278,6 +289,7 @@ final class VespaBLE: NSObject, DashboardSink {
         keyRejections = 0
         stallResetTried = false
         endStallReset()
+        resetCentralLink()
         if let p = peripheral { central?.cancelPeripheralConnection(p) }
         endServerLink(reconnect: false)
         state = .idle
@@ -295,6 +307,7 @@ final class VespaBLE: NSObject, DashboardSink {
 
     /// `payload` is the bare 0xC6 dash packet; PMP3 adds its 55 01 05 header, Cobo indicates it as-is.
     func sendDash(_ payload: [UInt8]) {
+        if linkProtocol == .pmp3 && session?.isReady != true { return }
         lastDash = payload
         if linkProtocol == .cobo && server == nil {
             return  // Cobo dash only goes over the data link; the stream picks lastDash up once ready.
@@ -321,6 +334,7 @@ final class VespaBLE: NSObject, DashboardSink {
     }
 
     func sendRaw(_ bytes: [UInt8]) {
+        if linkProtocol == .pmp3 && session?.isReady != true { return }
         if server != nil { indicate(bytes) } else { enqueue(bytes) }
     }
 
@@ -372,7 +386,10 @@ final class VespaBLE: NSObject, DashboardSink {
     }
 
     private func append(_ text: String) {
-        log.append(LogLine(time: Date(), text: text))
+        let now = ProcessInfo.processInfo.systemUptime
+        let delta = (now - lastLogTick) * 1000
+        lastLogTick = now
+        log.append(LogLine(time: Date(), text: String(format: "[mono=%.3f delta=%.1fms] ", now, delta) + text))
         // Trim in batches: removeFirst shifts the whole array, so don't do it on every line.
         if log.count > 2500 { log.removeFirst(log.count - 2000) }
     }
@@ -389,20 +406,50 @@ final class VespaBLE: NSObject, DashboardSink {
     private func pump() {
         guard !writeInFlight, let p = peripheral, let c = writeChar, !queue.isEmpty else { return }
         let bytes = queue.removeFirst()
+        if linkProtocol == .pmp3 && bytes.count > p.maximumWriteValueLength(for: .withResponse) {
+            failPMP3("Write exceeds negotiated GATT limit: \(bytes.count)")
+            return
+        }
         writeInFlight = true
-        append("TX \(Hex.encode(bytes))")
+        writeStarted = ProcessInfo.processInfo.systemUptime
+        inFlightLength = bytes.count
+        append("TX char=\(c.uuid) len=\(bytes.count) type=withResponse phase=\(session?.phase.rawValue ?? "-") \(Hex.encode(bytes))")
+        if linkProtocol == .pmp3 {
+            writeDeadline?.cancel()
+            writeDeadline = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
+                self?.failPMP3("GATT write callback timeout (10s)")
+            }
+        }
         p.writeValue(Data(bytes), for: c, type: .withResponse)
     }
 
     private func apply(_ out: PMP3Session.Output) {
+        append("PMP3 phase=\(session?.phase.rawValue ?? "-") writes=\(out.writes.map(\.count)) events=\(out.events.count)")
         for event in out.events { handle(event) }
-        for w in out.writes { enqueue(w) }
+        guard !pmp3Failed else { return }
+        for w in out.writes {
+            if w.starts(with: [0, 1]) { logSecrets.insert(Array(w.dropFirst(2))) }
+            if w.starts(with: [0, 0x0E]) { logSecrets.insert(Array(w.dropFirst(2))) }
+            enqueue(w)
+        }
+    }
+
+    private func failPMP3(_ reason: String) {
+        guard linkProtocol == .pmp3, !pmp3Failed else { return }
+        pmp3Failed = true
+        autoConnectOnDiscovery = false
+        append("PMP3 failed: \(reason); disconnecting, automatic retry suspended until manual Connect")
+        resetCentralLink()
+        state = .idle
+        if let p = peripheral { central?.cancelPeripheralConnection(p) }
     }
 
     private func handle(_ event: PMP3Session.Event) {
         switch event {
         case .pairingChanged(let p):
             pairing = p
+            logSecrets.insert(p.deviceID)
             if let key = p.key { logSecrets.insert(key) }
             if let id = peripheral?.identifier, let data = try? JSONEncoder().encode(p) {
                 UserDefaults.standard.set(data, forKey: Keys.pairing(id))
@@ -411,13 +458,19 @@ final class VespaBLE: NSObject, DashboardSink {
         case .newPairingRequested:
             append(L("🔑 Xe yêu cầu ghép đôi mới — nếu màn hình xe hỏi, hãy bấm xác nhận", "🔑 Scooter asks for a new pairing — confirm on the TFT if asked"))
         case .authResult(let ok):
-            append(ok ? L("Xác thực: OK", "Authentication: OK") : L("Xác thực: thất bại (có thể cần 'Quên ghép đôi' rồi kết nối lại)", "Authentication failed (try 'Forget pairing' and connect again)"))
+            append(ok ? "PMP3 result nonzero (meaning unverified); waiting for acceptance" : "PMP3 result all-zero: rejected")
+        case .failed(let reason):
+            failPMP3(reason)
         case .authenticated:
             append(L("✅ Xe chấp nhận thiết bị", "✅ Scooter accepted the phone"))
         case .ready(let ready):
             state = ready ? .ready : .handshaking
             append(ready ? L("✅ Màn hình sẵn sàng nhận dẫn đường", "✅ TFT ready for navigation") : L("Màn hình chưa sẵn sàng (45 … 00)", "TFT not ready (45 … 00)"))
-            if ready { startPMP3KeepAlive() }
+            if ready {
+                handshakeDeadline?.cancel()
+                handshakeDeadline = nil
+                startPMP3KeepAlive()
+            } else { pmp3KeepAlive?.cancel() }
         case .firmware(let variant, let fw, let hw):
             firmwareInfo = "variant \(variant) · fw \(fw) · hw \(hw)"
             append("Firmware: \(firmwareInfo ?? "")")
@@ -443,8 +496,39 @@ final class VespaBLE: NSObject, DashboardSink {
         }
     }
 
+    private func armDeviceInfoDeadline() {
+        deviceInfoDeadline?.cancel()
+        deviceInfoDeadline = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+            self?.failPMP3("Device Information read/discovery callback timeout (3s)")
+        }
+    }
+
+    private func readNextDeviceInfo() {
+        guard let p = peripheral, !pmp3Failed else { return }
+        if let c = deviceInfoReads.first {
+            append("DIS READ char=\(c.uuid)")
+            armDeviceInfoDeadline()
+            p.readValue(for: c)
+        } else if let primary = pendingPMP3Service {
+            deviceInfoDeadline?.cancel()
+            pendingPMP3Service = nil
+            p.discoverCharacteristics(nil, for: primary)
+        }
+    }
+
     /// Clears the central link only; a running Cobo data link is unaffected.
     private func resetCentralLink() {
+        pendingPMP3Service = nil
+        deviceInfoReads.removeAll()
+        deviceInfoDeadline?.cancel()
+        deviceInfoDeadline = nil
+        handshakeDeadline?.cancel()
+        handshakeDeadline = nil
+        writeDeadline?.cancel()
+        writeDeadline = nil
+        writeStarted = nil
+        inFlightLength = 0
         pmp3KeepAlive?.cancel()
         pmp3KeepAlive = nil
         session = nil
@@ -452,11 +536,10 @@ final class VespaBLE: NSObject, DashboardSink {
         writeChar = nil
         queue.removeAll()
         writeInFlight = false
-        gattTable.removeAll()
     }
 
     private func reconnectIfRemembered(force: Bool = false) {
-        guard autoReconnect || force, !userDisconnected, !awaitingScooter, server == nil,
+        guard autoReconnect || force, !userDisconnected, !pmp3Failed, !awaitingScooter, server == nil,
               let central, let id = lastPeripheralID,
               let p = central.retrievePeripherals(withIdentifiers: [id]).first,
               p.state != .connected, p.state != .connecting else { return }
@@ -852,6 +935,10 @@ extension VespaBLE: CBCentralManagerDelegate {
         MainActor.assumeIsolated {
             keyRetry?.cancel()
             keyRetry = nil
+            guard peripheral == self.peripheral else { return }
+            pmp3Failed = false
+            gattTable.removeAll()
+            firmwareInfo = nil
             connectedName = peripheral.name
             state = .discovering
             resetCentralLink()
@@ -873,6 +960,11 @@ extension VespaBLE: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         let msg = error?.localizedDescription ?? L("bình thường", "normal")
         MainActor.assumeIsolated {
+            guard peripheral == self.peripheral else { return }
+            if linkProtocol == .pmp3, session?.isReady != true, !userDisconnected {
+                pmp3Failed = true
+                append("PMP3 disconnected before authenticated readiness; automatic retry suspended")
+            }
             resetCentralLink()
             connectedName = nil
             if awaitingScooter || server != nil {
@@ -900,6 +992,7 @@ extension VespaBLE: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         let services = peripheral.services ?? []
         MainActor.assumeIsolated {
+            guard peripheral == self.peripheral, !pmp3Failed else { return }
             if let error { append(L("Lỗi đọc dịch vụ: \(error.localizedDescription)", "Service discovery error: \(error.localizedDescription)")) }
             append(L("Dịch vụ: \(services.map(\.uuid.uuidString).joined(separator: ", "))", "Services: \(services.map(\.uuid.uuidString).joined(separator: ", "))"))
             if services.contains(where: { $0.uuid == CBUUID(string: PMP3.serviceUUID) }) {
@@ -913,7 +1006,20 @@ extension VespaBLE: CBPeripheralDelegate {
                 append(L("⚠️ Không có dịch vụ PMP3 (0x1815) hay Cobo — chưa hỗ trợ xe này", "⚠️ No PMP3 (0x1815) or Cobo service — this scooter isn't supported yet"))
             }
             if let linkProtocol { append(L("Giao thức: \(linkProtocol.rawValue)", "Protocol: \(linkProtocol.rawValue)")) }
-            for s in services { peripheral.discoverCharacteristics(nil, for: s) }
+            guard peripheral == self.peripheral, !pmp3Failed else { return }
+            if linkProtocol == .pmp3, let primary = services.first(where: { $0.uuid == CBUUID(string: PMP3.serviceUUID) }) {
+                pendingPMP3Service = primary
+                if let info = services.first(where: { $0.uuid == CBUUID(string: "180A") }) {
+                    append("DIS 180A: reading standard manufacturer/model/firmware/hardware/software before PMP3 subscription")
+                    armDeviceInfoDeadline()
+                    peripheral.discoverCharacteristics(Self.deviceInfoIDs.map { CBUUID(string: $0) }, for: info)
+                } else {
+                    append("DIS 180A unavailable; manufacturer/model/firmware unknown")
+                    readNextDeviceInfo()
+                }
+            } else {
+                for s in services { peripheral.discoverCharacteristics(nil, for: s) }
+            }
         }
     }
 
@@ -921,6 +1027,14 @@ extension VespaBLE: CBPeripheralDelegate {
         let chars = service.characteristics ?? []
         let serviceID = service.uuid
         MainActor.assumeIsolated {
+            guard peripheral == self.peripheral, !pmp3Failed else { return }
+            if serviceID == CBUUID(string: "180A"), linkProtocol == .pmp3 {
+                deviceInfoDeadline?.cancel()
+                if let error { append("DIS discovery error: \(error.localizedDescription)") }
+                deviceInfoReads = chars.filter { Self.deviceInfoIDs.contains($0.uuid.uuidString) && $0.properties.contains(.read) }
+                readNextDeviceInfo()
+                return
+            }
             for c in chars {
                 let line = "\(serviceID.uuidString) / \(c.uuid.uuidString) [\(Self.describe(c.properties))]"
                 gattTable.append(line)
@@ -934,6 +1048,17 @@ extension VespaBLE: CBPeripheralDelegate {
             }
             guard serviceID == CBUUID(string: ids.service) else { return }
             writeChar = chars.first { $0.uuid == CBUUID(string: ids.write) }
+            if linkProtocol == .pmp3 {
+                guard writeChar?.properties.contains(.write) == true else {
+                    failPMP3("2A56 missing write-with-response property")
+                    return
+                }
+                handshakeDeadline?.cancel()
+                handshakeDeadline = Task { [weak self] in
+                    do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
+                    self?.failPMP3("Notify subscription callback timeout (30s)")
+                }
+            }
             // Create the key-link parser before subscribing so the first notification can't be missed.
             if linkProtocol == .cobo { keyFetch = CoboKeyFetch() }
             if let notify = chars.first(where: { $0.uuid == CBUUID(string: ids.notify) }) {
@@ -950,8 +1075,13 @@ extension VespaBLE: CBPeripheralDelegate {
         let id = peripheral.identifier
         let msg = error?.localizedDescription
         MainActor.assumeIsolated {
-            if let msg { append(L("Lỗi bật notify: \(msg)", "Notify error: \(msg)")); return }
-            guard notifying else { return }
+            guard peripheral == self.peripheral, !pmp3Failed else { return }
+            append("NOTIFY char=\(characteristic.uuid) enabled=\(notifying) error=\(msg ?? "none")")
+            if let msg { failPMP3("Notify subscription: \(msg)"); append(L("Lỗi bật notify: \(msg)", "Notify error: \(msg)")); return }
+            guard notifying else {
+                failPMP3("PMP3 notification subscription disabled")
+                return
+            }
             if linkProtocol == .cobo, characteristic.uuid == CBUUID(string: Cobo.notifyCharacteristicUUID) {
                 append(L("Link lấy khoá: đã bật notify — chờ xe gửi thử thách", "Key link: notify on — waiting for the challenge"))
                 return
@@ -959,10 +1089,17 @@ extension VespaBLE: CBPeripheralDelegate {
             guard characteristic.uuid == CBUUID(string: PMP3.notifyCharacteristicUUID) else { return }
             let stored = UserDefaults.standard.data(forKey: Keys.pairing(id)).flatMap { try? JSONDecoder().decode(PMP3Pairing.self, from: $0) }
             pairing = stored
+            if let stored { logSecrets.insert(stored.deviceID) }
             if let key = stored?.key { logSecrets.insert(key) }
             let s = PMP3Session(pairing: stored, phoneName: UIDevice.current.name)
             session = s
             append(L("Notify 2A5A bật — MTU ghi tối đa \(peripheral.maximumWriteValueLength(for: .withResponse)) byte — bắt đầu bắt tay", "Notify 2A5A on — max write \(peripheral.maximumWriteValueLength(for: .withResponse)) bytes — starting handshake"))
+            handshakeDeadline?.cancel()
+            handshakeDeadline = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
+                self?.failPMP3("Handshake deadline (30s diagnostic policy, not a protocol field)")
+            }
+            append("PMP3 identity=name ASCII <=20 bytes, no NUL/padding (format unverified); firmware unknown until exchange")
             apply(s.start())
         }
     }
@@ -971,7 +1108,18 @@ extension VespaBLE: CBPeripheralDelegate {
         let bytes = [UInt8](characteristic.value ?? Data())
         let uuid = characteristic.uuid
         MainActor.assumeIsolated {
-            append("RX \(Hex.encode(bytes))")
+            guard peripheral == self.peripheral, !pmp3Failed else { return }
+            if characteristic.service?.uuid == CBUUID(string: "180A") {
+                guard deviceInfoReads.first?.uuid == characteristic.uuid else { return }
+                deviceInfoDeadline?.cancel()
+                let value = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .controlCharacters)
+                append("DIS char=\(uuid) len=\(bytes.count) text=\(value) hex=\(Hex.encode(bytes)) error=\(error?.localizedDescription ?? "none")")
+                deviceInfoReads.removeFirst()
+                readNextDeviceInfo()
+                return
+            }
+            if let error { failPMP3("Notify read: \(error.localizedDescription)"); return }
+            append("RX char=\(uuid) len=\(bytes.count) phase=\(session?.phase.rawValue ?? "-") \(Hex.encode(bytes))")
             if uuid == CBUUID(string: Cobo.notifyCharacteristicUUID), let keyFetch {
                 handle(keyFetch.handle(bytes))
             } else if uuid == CBUUID(string: PMP3.notifyCharacteristicUUID), let session {
@@ -983,7 +1131,13 @@ extension VespaBLE: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         let msg = error?.localizedDescription
         MainActor.assumeIsolated {
-            if let msg { append(L("Lỗi ghi: \(msg)", "Write error: \(msg)")) }
+            guard peripheral == self.peripheral, !pmp3Failed else { return }
+            let elapsed = writeStarted.map { (ProcessInfo.processInfo.systemUptime - $0) * 1000 } ?? -1
+            append("WRITE_CALLBACK char=\(characteristic.uuid) len=\(inFlightLength) elapsedMs=\(elapsed) error=\(msg ?? "none")")
+            guard characteristic.uuid == writeChar?.uuid else { return }
+            writeDeadline?.cancel()
+            writeStarted = nil
+            if let msg, linkProtocol == .pmp3 { failPMP3("GATT write: \(msg)"); return }
             writeInFlight = false
             pump()
         }
