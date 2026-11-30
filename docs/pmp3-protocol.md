@@ -1,3 +1,5 @@
+> Mainland 180 Tech investigation and uncertainty ledger: [mainland-pmp3-investigation.md](mainland-pmp3-investigation.md). Existing wire-format descriptions below remain unverified on this model.
+
 # Giao thức PMP3: điện thoại ↔ màn hình TFT Vespa (BLE)
 
 > **Mục đích:** ghi chú **định dạng dữ liệu** để VesNavi tương thích (interoperability) với màn hình TFT dùng service BLE `0x1815`. Repo không chứa mã, APK hay tài nguyên nào của bên thứ ba.
