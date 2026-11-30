@@ -8,20 +8,28 @@ class PMP3PairingRegressionTest {
     private fun session(stored: PMP3Pairing? = null, millis: Long = 1) =
         PMP3Session(stored, "iPhone", millis) { key }
 
-    @Test fun reportedMainlandRejectionForTwoIdentities() {
-        // Reported sequence; payload length is synthetic, not a captured transcript.
+    @Test fun recordedMainlandStatusForTwoIdentities() {
+        // Observed frame lengths; synthetic IDs. Private source log is not committed.
         for (millis in listOf(1L, 2L)) {
             val s = session(millis = millis)
             assertEquals(8, s.start().writes.first().size)
             assertEquals(listOf(listOf(0,0x0E,0x69,0x50,0x68,0x6F,0x6E,0x65)), s.handle(listOf(0,0,0,0x0E) + List(12) { 0 }).writes)
-            val out = s.handle(listOf(0,1) + List(8) { 0 })
-            assertEquals(PMP3Session.Phase.FAILED, s.phase)
-            assertTrue(PMP3Session.Event.AuthResult(false) in out.events)
-            assertTrue(out.events.any { it is PMP3Session.Event.Failed })
+            val status = listOf(0,1) + List(17) { 0 }
+            val out = s.handle(status)
+            assertEquals(listOf<PMP3Session.Event>(PMP3Session.Event.AuthStatus(status)), out.events)
+            assertTrue(out.writes.isEmpty()); assertEquals(PMP3Session.Phase.AWAITING_PAIRING, s.phase)
             assertNull(s.pairing.key); assertFalse(s.isAuthenticated); assertFalse(s.isReady)
+            s.handle(listOf(0x45,0,0,0,1)); assertFalse(s.isReady)
+            s.abort("Handshake deadline"); assertEquals(PMP3Session.Phase.FAILED, s.phase)
             assertTrue(s.handle(listOf(0,0,0,0x0F)).writes.isEmpty())
-            assertTrue(s.handle(listOf(0x45,0,0,0,1)).events.isEmpty())
         }
+    }
+    @Test fun delayedPairingAfterUnknownStatusRequiresAcceptance() {
+        val s = session(); s.start(); s.handle(listOf(0,0,0,0x0E))
+        s.handle(listOf(0,1) + List(17) { 0 }); assertFalse(s.isAuthenticated)
+        assertEquals(listOf(listOf(0,1) + key), s.handle(listOf(0,0,0,0x0F)).writes)
+        s.handle(listOf(0x45,0,0,0,1)); assertFalse(s.isReady)
+        s.handle(listOf(0,0,0,0x4F)); s.handle(listOf(0x45,0,0,0,1)); assertTrue(s.isReady)
     }
     @Test fun readyAndNonzeroCannotAuthenticate() {
         val s = session(); s.start()
@@ -44,9 +52,9 @@ class PMP3PairingRegressionTest {
         s.handle(listOf(0x45,0,0,0,1)); assertTrue(s.isReady)
         s.handle(listOf(0x45,0,0,0,0)); assertFalse(s.isReady)
     }
-    @Test fun reconnectAndRestartAfterRejection() {
+    @Test fun reconnectAndRestartAfterTimeout() {
         val stored = PMP3Pairing(id, key)
-        val s = session(stored); s.start(); s.handle(listOf(0,1,0))
+        val s = session(stored); s.start(); s.handle(listOf(0,1,0)); s.abort("Handshake deadline")
         assertEquals(PMP3Session.Phase.FAILED, s.phase); assertEquals(stored, s.pairing)
         assertEquals(listOf(id), s.start().writes)
         assertEquals(10, s.handle(listOf(0,0,0x11,0x22,0x33,0x44)).writes.first().size)

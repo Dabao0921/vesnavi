@@ -344,8 +344,8 @@ class PMP3Test {
         val s = session(PMP3Pairing(listOf(1, 2, 3, 4, 5, 6, 7, 8), hex("0102030405060708")))
         assertTrue(s.start().events.isEmpty(), "known pairing → no pairingChanged event")
         assertEquals(listOf(listOf(0x00, 0x01) + hex("FCCE14AA45680772")), s.handle(listOf(0x00, 0x00, 0x11, 0x22, 0x33, 0x44)).writes)
-        assertEquals(listOf<PMP3Session.Event>(PMP3Session.Event.AuthResult(true)), s.handle(listOf(0x00, 0x01, 0x01)).events)
-        assertTrue(PMP3Session.Event.AuthResult(false) in s.handle(listOf(0x00, 0x01, 0x00)).events)
+        assertEquals(listOf<PMP3Session.Event>(PMP3Session.Event.AuthStatus(listOf(0,1,1))), s.handle(listOf(0x00, 0x01, 0x01)).events)
+        assertTrue(PMP3Session.Event.AuthStatus(listOf(0,1,0)) in s.handle(listOf(0x00, 0x01, 0x00)).events)
     }
 
     @Test
