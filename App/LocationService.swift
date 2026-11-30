@@ -1,24 +1,27 @@
 import CoreLocation
 import Observation
 import UIKit
+import NavCore
 
 @MainActor
 @Observable
 final class LocationService: NSObject, CLLocationManagerDelegate {
     private(set) var lastLocation: CLLocation?
     private(set) var authorization: CLAuthorizationStatus = .notDetermined
+    private(set) var hasPrecisePermission = false
     @ObservationIgnored var onUpdate: (@MainActor (CLLocation) -> Void)?
 
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var mode: Mode = .off
     @ObservationIgnored private var preciseFixes: [PreciseFix] = []
 
-    /// Battery: precise GPS only while navigating; coarse in the foreground; nothing in the background.
+    /// Accurate in the foreground; continuous background updates only while navigating.
     enum Mode { case off, browsing, navigating }
 
     override init() {
         super.init()
         authorization = manager.authorizationStatus
+        hasPrecisePermission = manager.accuracyAuthorization == .fullAccuracy
         manager.delegate = self
         manager.activityType = .otherNavigation
     }
@@ -36,7 +39,7 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     var hasAlways: Bool { authorization == .authorizedAlways }
 
     /// The most accurate fix within `timeout` seconds (sooner once one is within `goodEnough` m), from
-    /// a separate GPS session at full accuracy — the browsing fix can be 100 m off. Works in the
+    /// a separate GPS session at full accuracy. Works in the
     /// background with "Always" permission (the scooter switched off, phone in a pocket).
     func requestPreciseFix(timeout: TimeInterval = 20, goodEnough: Double = 10,
                            _ completion: @escaping (CLLocation?) -> Void) {
@@ -52,6 +55,24 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         if let request { preciseFixes.append(request) }
     }
 
+    /// A route must start at a recent, usable fix, not yesterday's or a 100 m browsing estimate.
+    func navigationFix() async -> CLLocation? {
+        if let lastLocation, Self.isUsableForNavigation(lastLocation), lastLocation.horizontalAccuracy <= 20 {
+            return lastLocation
+        }
+        let fix: CLLocation? = await withCheckedContinuation { continuation in
+            requestPreciseFix(timeout: 12, goodEnough: 20) { continuation.resume(returning: $0) }
+        }
+        guard !Task.isCancelled else { return nil }
+        return [fix, lastLocation].compactMap { $0 }.filter { Self.isUsableForNavigation($0) }
+            .min { $0.horizontalAccuracy < $1.horizontalAccuracy }
+    }
+
+    static func isUsableForNavigation(_ fix: CLLocation) -> Bool {
+        CLLocationCoordinate2DIsValid(fix.coordinate)
+            && LocationFixPolicy.isUsable(accuracy: fix.horizontalAccuracy, age: -fix.timestamp.timeIntervalSinceNow)
+    }
+
     /// `.navigating` keeps precise GPS running with the screen off (UIBackgroundModes=location).
     func setMode(_ newMode: Mode) {
         guard newMode != mode else { return }
@@ -64,9 +85,9 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         case .browsing:
             manager.allowsBackgroundLocationUpdates = false
             manager.showsBackgroundLocationIndicator = false
-            manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
-            manager.distanceFilter = 50
-            manager.pausesLocationUpdatesAutomatically = true
+            manager.desiredAccuracy = kCLLocationAccuracyBest
+            manager.distanceFilter = 5
+            manager.pausesLocationUpdatesAutomatically = false
             if isAuthorized { manager.startUpdatingLocation() }
         case .navigating:
             manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
@@ -88,6 +109,7 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         let status = manager.authorizationStatus
         MainActor.assumeIsolated {
             authorization = status
+            hasPrecisePermission = manager.accuracyAuthorization == .fullAccuracy
             if isAuthorized, mode != .off {
                 self.manager.startUpdatingLocation()
             }
@@ -97,6 +119,10 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last else { return }
         MainActor.assumeIsolated {
+            guard CLLocationCoordinate2DIsValid(location.coordinate), location.horizontalAccuracy >= 0,
+                  location.horizontalAccuracy.isFinite,
+                  (-1...10).contains(-location.timestamp.timeIntervalSinceNow),
+                  lastLocation == nil || location.timestamp > lastLocation!.timestamp else { return }
             lastLocation = location
             onUpdate?(location)
         }

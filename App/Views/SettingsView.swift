@@ -4,8 +4,6 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(SettingsKey.graphHopperKey) private var graphHopperKey = ""
-    @AppStorage(SettingsKey.graphHopperProfile) private var graphHopperProfile = "car"
     @AppStorage(SettingsKey.simulationSpeedKmh) private var simulationSpeed = 30.0
     @AppStorage(SettingsKey.keepScreenOn) private var keepScreenOn = false
     @AppStorage(SettingsKey.rememberParking) private var rememberParking = true
@@ -63,19 +61,19 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Picker(selection: $graphHopperProfile) {
-                        Text(L("Ô tô (gói miễn phí)", "Car (free plan)")).tag("car")
-                        Text(L("Xe tay ga (gói trả phí)", "Scooter (paid plan)")).tag("scooter")
-                    } label: {
-                        Label(L("Loại đường", "Route profile"), systemImage: "road.lanes")
+                    LabeledContent(L("Dịch vụ", "Service"), value: "Apple Maps")
+                    LabeledContent(L("Loại đường", "Route profile"),
+                                   value: L("Ô tô · tránh cao tốc và phí", "Driving · avoid highways and tolls"))
+                    if let fix = model.location.lastLocation {
+                        LabeledContent(L("Độ chính xác GPS", "GPS accuracy"),
+                                       value: String(format: "±%.0f m", fix.horizontalAccuracy))
                     }
-                    TextField(L("GraphHopper API key (tuỳ chọn)", "GraphHopper API key (optional)"), text: $graphHopperKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    LabeledContent(L("Quyền vị trí chính xác", "Precise location permission"),
+                                   value: model.location.hasPrecisePermission ? L("Bật", "On") : L("Tắt", "Off"))
                 } header: {
                     Text(L("Tìm đường", "Routing"))
                 } footer: {
-                    Text(L("Mặc định dùng OSRM (miễn phí, không cần key). Có key GraphHopper (đăng ký miễn phí ≈500 lượt/ngày) thì dùng GraphHopper, lỗi hoặc hết lượt sẽ tự quay về OSRM. Gói miễn phí chỉ có kiểu Ô tô (đi đúng đường một chiều, phù hợp xe máy).", "OSRM is used by default (free, no key). With a GraphHopper key (free sign-up, ≈500 requests/day) GraphHopper is used, falling back to OSRM on errors or when the quota runs out. The free plan only has the Car profile (respects one-way streets, fine for a scooter)."))
+                    Text(L("Tìm kiếm, bản đồ và tuyến đường đều dùng Apple Maps, không cần API key. Yêu cầu tránh cao tốc và phí là tuỳ chọn của tuyến ô tô, không kiểm tra lệnh cấm xe máy. Nếu Apple không tìm được đường, app báo lỗi để bạn chọn lại.", "Search, map and directions use Apple Maps; no API key is needed. Avoiding highways and tolls is a driving-route preference, not motorcycle routing; motorcycle restrictions are not checked. If Apple cannot find a route, the app reports the error so you can choose again."))
                 }
 
                 Section {

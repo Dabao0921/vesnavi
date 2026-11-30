@@ -46,7 +46,7 @@ jobs:
         run: |
           git rev-parse HEAD > build-identity.txt
           xcodebuild -version >> build-identity.txt
-          echo 'Full VesNavi app with PMP3 compatibility fixes. Mainland hardware success is not yet verified.' >> build-identity.txt
+          echo 'Full VesNavi app with Apple Maps routing. BLE/authentication code retained from vehicle-verified build 11; new navigation awaits road verification.' >> build-identity.txt
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate project

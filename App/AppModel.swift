@@ -28,7 +28,7 @@ final class AppModel {
     private(set) var isSimulating = false
     private(set) var simulatedPosition: Coordinate?
     private(set) var lastDashboardMessage: String?
-    /// Non-fatal info about the route, e.g. "GraphHopper failed → using OSRM".
+    /// Information about the routing service and recoverable rerouting errors.
     private(set) var routeNote: String?
     var errorMessage: String?
 
@@ -37,6 +37,21 @@ final class AppModel {
     @ObservationIgnored private var simTask: Task<Void, Never>?
     @ObservationIgnored private var isRerouting = false
     @ObservationIgnored private var lastRerouteAt = Date.distantPast
+    @ObservationIgnored private var routeRevision = UUID()
+    @ObservationIgnored private var startTask: Task<Void, Never>?
+    @ObservationIgnored private var rerouteTask: Task<Void, Never>?
+    @ObservationIgnored private var lastGPSLog = Date.distantPast
+    private(set) var locationWarning: String?
+
+    private var appleRouteNote: String {
+        L("Apple Maps · Tránh cao tốc và phí", "Apple Maps · Avoid highways and tolls")
+    }
+
+    private var gpsError: NSError {
+        NSError(domain: "VesNavi.Location", code: 1, userInfo: [NSLocalizedDescriptionKey:
+            L("Chưa có vị trí GPS mới đủ chính xác. Chờ ngoài trời rồi thử lại.",
+              "No recent, accurate GPS fix. Wait outdoors and try again.")])
+    }
 
     init() {
         location = LocationService()
@@ -84,57 +99,38 @@ final class AppModel {
     }
 
     func planRoute(to item: MKMapItem) async {
-        guard let here = location.lastLocation else {
-            errorMessage = L("Chưa có vị trí GPS. Hãy bật quyền vị trí cho app và thử lại.", "No GPS position yet. Allow location access for the app and try again.")
-            return
-        }
+        if phase != .idle { stopNavigation() }
+        routeRevision = UUID()
+        let revision = routeRevision
         destination = item
         phase = .routing
+        errorMessage = nil
         do {
-            let (route, note) = try await fetchRoute(from: Coordinate(here.coordinate),
-                                                     to: Coordinate(item.placemark.coordinate))
-            setRoute(route)
-            routeNote = note
+            guard let here = await location.navigationFix() else {
+                throw gpsError
+            }
+            guard revision == routeRevision, !Task.isCancelled else { return }
+            logGPS(here, accepted: true, force: true)
+            let newRoute = try await AppleRouting.route(from: Coordinate(here.coordinate), to: item)
+            guard revision == routeRevision, !Task.isCancelled else { return }
+            setRoute(newRoute)
+            logRoute(newRoute, origin: Coordinate(here.coordinate), destination: Coordinate(item.placemark.coordinate))
+            routeNote = appleRouteNote
             phase = .preview
             places.addRecent(SavedPlace(item))
         } catch {
+            guard revision == routeRevision, !Task.isCancelled else { return }
             destination = nil
             phase = .idle
             errorMessage = Self.message(for: error)
         }
     }
 
-    /// GraphHopper if an API key is set (falls back to OSRM on error), otherwise OSRM.
-    private func fetchRoute(from: Coordinate, to: Coordinate) async throws -> (Route, String?) {
-        let fetch: HTTPFetcher = { url in
-            let (data, _) = try await URLSession.shared.data(from: url)
-            return data
-        }
-        let defaults = UserDefaults.standard
-        let key = (defaults.string(forKey: SettingsKey.graphHopperKey) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let osrm = OSRMProvider(fetch: fetch)
-        guard !key.isEmpty else {
-            return (try await osrm.route(from: from, to: to), nil)
-        }
-        let profile = defaults.string(forKey: SettingsKey.graphHopperProfile) ?? "car"
-        let graphHopper = { (profile: String) in GraphHopperProvider(apiKey: key, profile: profile, fetch: fetch) }
-        do {
-            return (try await graphHopper(profile).route(from: from, to: to), nil)
-        } catch RoutingError.server(let msg) where profile != "car" && msg.contains("profile") {
-            // Free GraphHopper plans only offer car/bike/foot: switch to car for good and retry.
-            defaults.set("car", forKey: SettingsKey.graphHopperProfile)
-            if let route = try? await graphHopper("car").route(from: from, to: to) {
-                return (route, L("Gói GraphHopper miễn phí không có kiểu Xe tay ga → đã chuyển sang Ô tô",
-                                 "The free GraphHopper plan has no Scooter profile → switched to Car"))
-            }
-            return (try await osrm.route(from: from, to: to),
-                    L("GraphHopper lỗi → đang dùng OSRM", "GraphHopper failed → using OSRM"))
-        } catch {
-            let route = try await osrm.route(from: from, to: to)
-            let msg = Self.message(for: error)
-            return (route, L("GraphHopper lỗi (\(msg)) → đang dùng OSRM", "GraphHopper failed (\(msg)) → using OSRM"))
-        }
+    private func logRoute(_ route: Route, origin: Coordinate, destination: Coordinate) {
+        let startGap = route.polyline.first.map { Geo.distance(origin, $0) } ?? 0
+        let endGap = route.polyline.last.map { Geo.distance(destination, $0) } ?? 0
+        vespa.note(String(format: "Route provider=%@ points=%d steps=%d length=%.0fm startGap=%.0fm endGap=%.0fm; no coordinate conversion",
+                          route.provider, route.polyline.count, route.steps.count, route.distance, startGap, endGap))
     }
 
     /// Routing errors in the app language (other errors come from iOS in the iPhone's language).
@@ -232,7 +228,42 @@ final class AppModel {
     // MARK: - Navigation
 
     func startNavigation(simulate: Bool) {
-        guard let route else { return }
+        guard phase == .preview, let route else { return }
+        if simulate {
+            activateNavigation(route, simulate: true)
+            return
+        }
+        let revision = routeRevision
+        phase = .routing
+        startTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                guard let fix = await self.location.navigationFix() else {
+                    throw self.gpsError
+                }
+                guard revision == self.routeRevision, !Task.isCancelled else { return }
+                var currentRoute = route
+                // The rider may have moved since previewing the route.
+                if let first = route.polyline.first, Geo.distance(Coordinate(fix.coordinate), first) > 40,
+                   let destination = self.destination {
+                    currentRoute = try await AppleRouting.route(from: Coordinate(fix.coordinate), to: destination)
+                    guard revision == self.routeRevision, !Task.isCancelled else { return }
+                    self.setRoute(currentRoute)
+                    self.logRoute(currentRoute, origin: Coordinate(fix.coordinate),
+                                  destination: Coordinate(destination.placemark.coordinate))
+                }
+                self.activateNavigation(currentRoute, simulate: false)
+                self.handle(fix)
+            } catch {
+                guard revision == self.routeRevision, !Task.isCancelled else { return }
+                self.phase = .preview
+                self.errorMessage = Self.message(for: error)
+            }
+        }
+    }
+
+    private func activateNavigation(_ route: Route, simulate: Bool) {
+        locationWarning = nil
         engine = NavigationEngine(route: route)
         throttle.reset()
         speedLimits.reset()
@@ -247,13 +278,19 @@ final class AppModel {
         location.setMode(.navigating)
         if simulate {
             startSimulation(route)
-        } else if let loc = location.lastLocation {
-            handle(loc)
         }
     }
 
     /// Also used to cancel the route preview.
     func stopNavigation() {
+        routeRevision = UUID()
+        startTask?.cancel()
+        startTask = nil
+        rerouteTask?.cancel()
+        rerouteTask = nil
+        isRerouting = false
+        lastRerouteAt = .distantPast
+        locationWarning = nil
         simTask?.cancel()
         simTask = nil
         arrivalTask?.cancel()
@@ -275,8 +312,19 @@ final class AppModel {
 
     private func handle(_ loc: CLLocation) {
         guard phase == .navigating, !isSimulating else { return }
-        guard loc.horizontalAccuracy >= 0, loc.horizontalAccuracy <= 100 else { return }
+        let usable = LocationService.isUsableForNavigation(loc)
+        logGPS(loc, accepted: usable)
+        locationWarning = usable ? nil : L("GPS chưa chính xác — đang chờ vị trí mới.", "GPS is inaccurate — waiting for a new fix.")
+        guard usable else { return }
         process(Coordinate(loc.coordinate), accuracy: loc.horizontalAccuracy)
+    }
+
+    private func logGPS(_ fix: CLLocation, accepted: Bool, force: Bool = false) {
+        guard force || Date().timeIntervalSince(lastGPSLog) >= 5 else { return }
+        lastGPSLog = Date()
+        vespa.note(String(format: "GPS accuracy=%.1fm age=%.1fs fullAccuracy=%@ accepted=%@",
+                          fix.horizontalAccuracy, -fix.timestamp.timeIntervalSinceNow,
+                          location.hasPrecisePermission ? "yes" : "no", accepted ? "yes" : "no"))
     }
 
     private func process(_ coord: Coordinate, accuracy: Double) {
@@ -316,18 +364,20 @@ final class AppModel {
               Date().timeIntervalSince(lastRerouteAt) > 15 else { return }
         isRerouting = true
         lastRerouteAt = Date()
-        let target = Coordinate(destination.placemark.coordinate)
-        Task { [weak self] in
+        let revision = routeRevision
+        rerouteTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.isRerouting = false }
+            defer { if revision == self.routeRevision { self.isRerouting = false } }
             do {
-                let (newRoute, note) = try await self.fetchRoute(from: coord, to: target)
-                guard self.phase == .navigating else { return }
+                let newRoute = try await AppleRouting.route(from: coord, to: destination)
+                guard revision == self.routeRevision, self.phase == .navigating, !Task.isCancelled else { return }
                 self.setRoute(newRoute)
-                self.routeNote = note
+                self.logRoute(newRoute, origin: coord, destination: Coordinate(destination.placemark.coordinate))
+                self.routeNote = self.appleRouteNote
                 self.engine = NavigationEngine(route: newRoute)
                 self.throttle.reset()
             } catch {
+                guard revision == self.routeRevision, self.phase == .navigating, !Task.isCancelled else { return }
                 let msg = Self.message(for: error)
                 self.routeNote = L("Tìm lại đường thất bại: \(msg)", "Rerouting failed: \(msg)")
             }

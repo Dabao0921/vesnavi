@@ -31,12 +31,16 @@ public struct RouteStep: Equatable, Sendable {
     /// Roundabouts: angle between the entry and the exit road, degrees, + = right, − = left
     /// (filled in by `RouteAnnotator`). Picks the TFT roundabout pictogram.
     public var exitTurnDegrees: Double?
+    /// Provider's localized guidance, when its public API only exposes written instructions.
+    public var instruction: String?
 
-    public init(maneuver: Maneuver, streetName: String?, pointIndex: Int, exitTurnDegrees: Double? = nil) {
+    public init(maneuver: Maneuver, streetName: String?, pointIndex: Int, exitTurnDegrees: Double? = nil,
+                instruction: String? = nil) {
         self.maneuver = maneuver
         self.streetName = streetName
         self.pointIndex = pointIndex
         self.exitTurnDegrees = exitTurnDegrees
+        self.instruction = instruction
     }
 }
 

@@ -124,7 +124,7 @@ private struct TopBar: View {
 
     var body: some View {
         if model.phase == .navigating, let state = model.navState {
-            ManeuverCard(state: state, note: model.routeNote, onScooter: model.vespa.isReady,
+            ManeuverCard(state: state, note: model.locationWarning ?? model.routeNote, onScooter: model.vespa.isReady,
                          speedKmh: model.vespa.telemetry?.dashboardSpeedKmh)
         } else {
             HStack {
@@ -229,7 +229,7 @@ private struct BottomPanel: View {
             if let note = model.routeNote {
                 Label(note, systemImage: "info.circle").font(.caption).foregroundStyle(.orange)
             }
-            if let osmCopyrightURL {
+            if model.route?.provider != "Apple Maps", let osmCopyrightURL {
                 // ODbL: the route line is OpenStreetMap data (OSRM / GraphHopper).
                 Link(L("Tuyến đường: © OpenStreetMap contributors", "Route: © OpenStreetMap contributors"),
                      destination: osmCopyrightURL)

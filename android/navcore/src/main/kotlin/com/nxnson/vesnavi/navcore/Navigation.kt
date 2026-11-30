@@ -93,6 +93,7 @@ class NavigationEngine(val route: Route) {
 
     private val cumulative = Geo.cumulativeDistances(route.polyline)
     private var segment = 0
+    private var lastAlong = 0.0
     private var offRouteHits = 0
     var hasArrived = false
         private set
@@ -127,11 +128,11 @@ class NavigationEngine(val route: Route) {
 
         // While unconfirmed off-route, keep reporting from the last good position.
         val onRoute = best.distance <= threshold
-        val along = if (onRoute) best.along else cumulative[segment]
+        val along = if (onRoute) best.along.also { lastAlong = it } else lastAlong
         val snapped = if (onRoute) best.point else null
 
         val remaining = max(0.0, totalLength - along)
-        if (!offRoute && remaining <= arrivalThreshold) hasArrived = true
+        if (onRoute && remaining <= arrivalThreshold) hasArrived = true
 
         val next = nextStep(along)
         val maneuver = if (hasArrived) Maneuver.Arrive else next.maneuver
@@ -144,7 +145,7 @@ class NavigationEngine(val route: Route) {
         return NavigationState(
             maneuver = maneuver,
             streetName = street,
-            instruction = InstructionFormatter.text(maneuver, street, language),
+            instruction = (if (!hasArrived) next.instruction else null) ?: InstructionFormatter.text(maneuver, street, language),
             distanceToManeuver = if (hasArrived) 0.0 else max(0.0, cumulative[next.pointIndex] - along),
             remainingDistance = if (hasArrived) 0.0 else remaining,
             remainingDuration = if (hasArrived) 0.0 else duration,

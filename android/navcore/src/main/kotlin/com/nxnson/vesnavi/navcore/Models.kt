@@ -42,6 +42,8 @@ data class RouteStep(
      * (filled in by [RouteAnnotator]). Picks the TFT roundabout pictogram.
      */
     val exitTurnDegrees: Double? = null,
+    /** Provider localized guidance when no typed maneuver API is available. */
+    val instruction: String? = null,
 )
 
 /** Legal speed limit over a stretch of the route polyline (point indices, inclusive start). */

@@ -18,6 +18,7 @@ public final class NavigationEngine {
 
     private let cumulative: [Double]
     private var segment = 0
+    private var lastAlong = 0.0
     private var offRouteHits = 0
     public private(set) var hasArrived = false
 
@@ -57,14 +58,15 @@ public final class NavigationEngine {
         let snapped: Coordinate?
         if best.distance <= threshold {
             along = best.along
+            lastAlong = along
             snapped = best.point
         } else {
-            along = cumulative[segment]
+            along = lastAlong
             snapped = nil
         }
 
         let remaining = max(0, totalLength - along)
-        if !offRoute && remaining <= arrivalThreshold { hasArrived = true }
+        if best.distance <= threshold && remaining <= arrivalThreshold { hasArrived = true }
 
         let next = nextStep(after: along)
         let distanceToManeuver = hasArrived ? 0 : max(0, cumulative[next.pointIndex] - along)
@@ -75,7 +77,8 @@ public final class NavigationEngine {
         var state = NavigationState(
             maneuver: maneuver,
             streetName: street,
-            instruction: InstructionFormatter.text(for: maneuver, street: street, language: language),
+            instruction: (!hasArrived ? next.instruction : nil)
+                ?? InstructionFormatter.text(for: maneuver, street: street, language: language),
             distanceToManeuver: distanceToManeuver,
             remainingDistance: hasArrived ? 0 : remaining,
             remainingDuration: hasArrived ? 0 : duration,
