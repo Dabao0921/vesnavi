@@ -1,0 +1,87 @@
+name: PMP3 diagnostic IPA
+on:
+  push:
+    branches: [fix/pmp3-mainland-pairing]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pmp3-diagnostic-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  swift-tests:
+    runs-on: ubuntu-latest
+    container: swift:6.0
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift regression tests
+        run: swift test --package-path NavCore
+  kotlin-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Kotlin regression tests
+        working-directory: android
+        run: ./gradlew :navcore:test -Pvesnavi.coreOnly=true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pmp3-kotlin-test-results
+          path: android/navcore/build/test-results/test
+  ipa:
+    needs: [swift-tests, kotlin-tests]
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record build identity
+        run: |
+          git rev-parse HEAD > build-identity.txt
+          xcodebuild -version >> build-identity.txt
+          echo 'Diagnostic build. Mainland pairing success is not yet verified.' >> build-identity.txt
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build unsigned diagnostic IPA
+        run: |
+          set -euo pipefail
+          xcodebuild -project VespaNav.xcodeproj -scheme VespaNav \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            build 2>&1 | tee xcodebuild.log
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/VespaNav.app Payload/
+          zip -qry VesNavi-PMP3-diagnostic.ipa Payload
+          shasum -a 256 VesNavi-PMP3-diagnostic.ipa >> build-identity.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: VesNavi-PMP3-diagnostic
+          path: |
+            VesNavi-PMP3-diagnostic.ipa
+            build-identity.txt
+            xcodebuild.log
+          retention-days: 14
+  android-build:
+    needs: kotlin-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile Android transport
+        working-directory: android
+        run: ./gradlew :app:assembleDebug
