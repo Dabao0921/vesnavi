@@ -37,7 +37,8 @@ jobs:
           path: android/navcore/build/test-results/test
   ipa:
     needs: [swift-tests, kotlin-tests]
-    runs-on: macos-15
+    # Standard Intel runner avoids the observed macOS arm64 provisioning failures.
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
