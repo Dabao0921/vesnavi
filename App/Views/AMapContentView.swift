@@ -82,6 +82,7 @@ struct AMapContentView: View {
                         Text(model.amap.destination?.name ?? L("Điểm đến", "Destination")).font(.title2.bold()).lineLimit(2)
                         Spacer()
                         Button { model.stopNavigation() } label: { Image(systemName: "xmark.circle.fill").font(.title2) }
+                            .accessibilityLabel(L("Huỷ tuyến", "Cancel route"))
                     }
                     Text("\(DurationFormatter.text(Double(model.amap.duration))) · \(DistanceFormatter.text(Double(model.amap.distance), language: appLanguage))")
                         .foregroundStyle(.secondary)
@@ -97,8 +98,10 @@ struct AMapContentView: View {
                             .font(.headline)
                     } else { Text(L("Đang chờ hướng dẫn AMap…", "Waiting for Amap guidance…")) }
                     Spacer()
-                    Button { model.amap.recenter() } label: { Image(systemName: "location.fill") }
-                    Button(role: .destructive) { model.stopNavigation() } label: { Image(systemName: "xmark.circle.fill").font(.largeTitle) }
+                    Button { model.amap.recenter() } label: { Image(systemName: "location.fill").frame(minWidth: 44, minHeight: 44) }
+                        .accessibilityLabel(L("Về vị trí hiện tại", "Recenter map"))
+                    Button(role: .destructive) { model.stopNavigation() } label: { Image(systemName: "xmark.circle.fill").font(.largeTitle).frame(minWidth: 44, minHeight: 44) }
+                        .accessibilityLabel(L("Dừng dẫn đường", "Stop navigation"))
                 }.card()
             }
         }

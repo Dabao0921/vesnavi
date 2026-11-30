@@ -2,6 +2,8 @@
 
 The app defaults to an independent Amap map/search/navigation stack. Apple Maps remains selectable in Settings. Bluetooth transport, authentication, PMP2/PMP3 codecs and Android are unchanged. Live SDK instructions enter the existing NavigationState → DashboardThrottle → DashboardSink path; no scooter opcodes are added.
 
+NavigationState now exposes its existing memberwise construction contract to external provider adapters. Field defaults and wire behavior are retained; Kotlin's data class already exposes this constructor.
+
 ## Evidence and dependencies
 
 Pinned IDFA-free vendor SDKs: AMapNavi 11.3.300 (includes the map SDK), AMapSearch 9.8.1, AMapFoundation 1.9.5. `scripts/fetch-amap-sdk.py` downloads official archives and verifies SHA-256. Vendor binaries are ignored by Git.

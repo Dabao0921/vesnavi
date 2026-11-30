@@ -13,8 +13,8 @@ enum AMapGuidance {
         case 5: return .slightRight
         case 6: return .sharpLeft
         case 7: return .sharpRight
-        case 65: return .slightLeft
-        case 66: return .slightRight
+        case 65: return .keepLeft
+        case 66: return .keepRight
         case 8: return .uTurnLeft
         case 9, 10, 12, 13, 14, 16, 18, 20: return .straight
         case 11, 17, 21...28: return .roundabout(exit: nil)

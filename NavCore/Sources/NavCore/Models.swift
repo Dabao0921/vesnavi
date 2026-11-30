@@ -112,4 +112,25 @@ public struct NavigationState: Equatable, Sendable {
     public var afterNextRoundaboutTurnDegrees: Double? = nil
     /// Meters from here to `afterNextManeuver`.
     public var distanceToAfterNextManeuver: Double? = nil
+
+    /// Provider adapters construct the same value the local navigation engine produces.
+    /// Defaults preserve the previous memberwise initializer; no wire encoding is changed.
+    public init(maneuver: Maneuver, streetName: String?, instruction: String,
+                distanceToManeuver: Double, remainingDistance: Double, remainingDuration: Double,
+                isOffRoute: Bool, hasArrived: Bool, snappedPosition: Coordinate?,
+                roundaboutTurnDegrees: Double? = nil, speedLimit: Int? = nil,
+                speedLimitEstimated: Bool = false, segmentIndex: Int = 0,
+                currentStreetName: String? = nil, afterNextManeuver: Maneuver? = nil,
+                afterNextRoundaboutTurnDegrees: Double? = nil,
+                distanceToAfterNextManeuver: Double? = nil) {
+        self.maneuver = maneuver; self.streetName = streetName; self.instruction = instruction
+        self.distanceToManeuver = distanceToManeuver
+        self.remainingDistance = remainingDistance; self.remainingDuration = remainingDuration
+        self.isOffRoute = isOffRoute; self.hasArrived = hasArrived; self.snappedPosition = snappedPosition
+        self.roundaboutTurnDegrees = roundaboutTurnDegrees; self.speedLimit = speedLimit
+        self.speedLimitEstimated = speedLimitEstimated; self.segmentIndex = segmentIndex
+        self.currentStreetName = currentStreetName; self.afterNextManeuver = afterNextManeuver
+        self.afterNextRoundaboutTurnDegrees = afterNextRoundaboutTurnDegrees
+        self.distanceToAfterNextManeuver = distanceToAfterNextManeuver
+    }
 }

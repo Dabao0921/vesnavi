@@ -5,7 +5,7 @@ final class AMapGuidanceTests: XCTestCase {
     func testVendorTurnEnumIsMappedWithoutChangingWireProtocol() {
         let expected: [(Int, Maneuver)] = [(1,.depart), (2,.left), (3,.right), (4,.slightLeft),
             (5,.slightRight), (6,.sharpLeft), (7,.sharpRight), (8,.uTurnLeft), (9,.straight),
-            (15,.arrive), (19,.uTurnRight), (65,.slightLeft), (66,.slightRight)]
+            (15,.arrive), (19,.uTurnRight), (65,.keepLeft), (66,.keepRight)]
         for (icon, turn) in expected { XCTAssertEqual(AMapGuidance.maneuver(icon: icon), turn) }
     }
 
@@ -28,7 +28,7 @@ final class AMapGuidanceTests: XCTestCase {
         XCTAssertFalse(state.hasArrived)
     }
 
-    func testZeroDistanceIsNotAuthenticationOrArrivalEvidence() throws {
+    func testZeroDistanceDoesNotInventArrival() throws {
         let state = try XCTUnwrap(AMapGuidance.state(icon: 2, currentRoad: "", nextRoad: "",
             distance: 0, remaining: 0, seconds: 0, arrived: false, language: .en))
         XCTAssertFalse(state.hasArrived)
