@@ -348,7 +348,8 @@ final class VespaBLE: NSObject, DashboardSink {
     func exportLog(redacted: Bool = false) -> String {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var lines = ["VesNavi — Bluetooth log",
+        var lines = ["VesNavi — Bluetooth log (PMP3 status observation v2)",
+                     "App version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))",
                      "iOS \(UIDevice.current.systemVersion) · \(UIDevice.current.model)",
                      "Scooter: \(connectedName ?? "-") · state: \(state) · protocol: \(linkProtocol?.rawValue ?? "-") · fw: \(firmwareInfo ?? "-")",
                      "Cobo: answer=\(coboAnswer.map { Hex.encode($0, separator: "") } ?? "-") · data link: \(server.map { "\($0.stage)" } ?? "-")",
@@ -437,6 +438,7 @@ final class VespaBLE: NSObject, DashboardSink {
 
     private func failPMP3(_ reason: String) {
         guard linkProtocol == .pmp3, !pmp3Failed else { return }
+        _ = session?.abort(reason)
         pmp3Failed = true
         autoConnectOnDiscovery = false
         append("PMP3 failed: \(reason); disconnecting, automatic retry suspended until manual Connect")
@@ -457,8 +459,8 @@ final class VespaBLE: NSObject, DashboardSink {
             append(L("Lưu pairing", "Pairing saved") + ": id=\(Hex.encode(p.deviceID, separator: "")) key=\(p.key.map { Hex.encode($0, separator: "") } ?? "-")")
         case .newPairingRequested:
             append(L("🔑 Xe yêu cầu ghép đôi mới — nếu màn hình xe hỏi, hãy bấm xác nhận", "🔑 Scooter asks for a new pairing — confirm on the TFT if asked"))
-        case .authResult(let ok):
-            append(ok ? "PMP3 result nonzero (meaning unverified); waiting for acceptance" : "PMP3 result all-zero: rejected")
+        case .authStatus(let bytes):
+            append("PMP3 status len=\(bytes.count) payloadAllZero=\(bytes.dropFirst(2).allSatisfy { $0 == 0 }) meaning=UNVERIFIED; observing until original handshake deadline; no auth granted, no extra TX")
         case .failed(let reason):
             failPMP3(reason)
         case .authenticated:
