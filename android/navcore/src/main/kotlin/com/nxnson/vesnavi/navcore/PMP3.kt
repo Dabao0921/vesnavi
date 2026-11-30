@@ -266,6 +266,13 @@ class PMP3Session(
         private set
     var isAuthenticated = false
         private set
+    var isDashboardOn = false
+        private set
+    var isInitialized = false
+        private set
+    val canSendNavigation get() = isAuthenticated && isReady && pairing.key?.size == 8
+    private var authenticationWrite: Bytes? = null
+    private var authenticationWriteSubmitted = false
 
     var pairing: PMP3Pairing = pairing ?: PMP3Pairing(PMP3.makeDeviceID(millis))
         private set
@@ -273,12 +280,18 @@ class PMP3Session(
         private set
     private var variant = 0
     private var firmware = ""
+    private var initializationStage = 0
     private var pendingPairingEvent = pairing == null
 
     /** First write after notifications are enabled: our 8-byte client ID, unframed. */
     fun start(): Output {
         isReady = false
         isAuthenticated = false
+        isDashboardOn = false
+        isInitialized = false
+        initializationStage = 0
+        authenticationWrite = null
+        authenticationWriteSubmitted = false
         phase = Phase.IDENTIFYING
         variant = 0
         firmware = ""
@@ -293,17 +306,20 @@ class PMP3Session(
     fun handle(b: Bytes): Output {
         if (phase == Phase.IDLE || phase == Phase.FAILED) return Output()
         fun has(vararg prefix: Int) = b.size >= prefix.size && prefix.indices.all { b[it] == prefix[it] }
+        fun control(tag: Int) = has(0, 0, 0, tag) && b.drop(4).all { it == 0 }
         val writes = mutableListOf<Bytes>()
         val events = mutableListOf<Event>()
 
         when {
             // Scooter asks who we are → phone name (ASCII, ≤ 20 bytes).
-            has(0x00, 0x00, 0x00, 0x0E) -> {
+            control(0x0E) -> {
                 if (isAuthenticated) return fail("Identity request after acceptance")
                 phase = Phase.AWAITING_PAIRING
+                authenticationWrite = null
+                authenticationWriteSubmitted = false
                 writes += listOf(0x00, 0x0E) + PMP3.encodeText(phoneName, 20)
             }
-            has(0x00, 0x00, 0x00, 0x0F) -> {
+            control(0x0F) -> {
                 if (isAuthenticated) return fail("Pairing request after acceptance")
                 phase = Phase.AUTHENTICATING
                 // New pairing: hand over a fresh secret.
@@ -315,6 +331,8 @@ class PMP3Session(
                 }
                 events += Event.NewPairingRequested
                 writes += listOf(0x00, 0x01) + (pairing.key ?: emptyList())
+                authenticationWrite = writes.last()
+                authenticationWriteSubmitted = false
             }
             b.size >= 6 && b[0] == 0 && b[1] == 0 && b[2] != 0 && b[3] != 0x0F -> {
                 // Known device: prove we hold the key.
@@ -324,38 +342,71 @@ class PMP3Session(
                 if (isAuthenticated) return fail("Challenge after acceptance")
                 phase = Phase.AUTHENTICATING
                 writes += listOf(0x00, 0x01) + PMP3.authResponse(key, b.subList(2, 6))
+                authenticationWrite = writes.last()
+                authenticationWriteSubmitted = false
             }
             has(0x00, 0x01) -> {
                 if (b.size <= 2) return fail("Truncated auth result")
-                // FW 02.60: observed 19-byte all-zero status after phone name.
-                // Meaning unverified; keep observing without sending/authorizing anything.
+                // Android candidate comparison: zero fails, nonzero is saved-key auth.
                 events += Event.AuthStatus(b)
-            }
-            has(0x00, 0x00, 0x00, 0x4F) -> {
-                if (phase != Phase.AUTHENTICATING || pairing.key == null) {
-                    return fail("Acceptance without a pairing/challenge exchange")
+                if (b.drop(2).all { it == 0 }) {
+                    return fail("Authentication rejected (all-zero 0001 result)").let {
+                        it.copy(events = listOf(Event.AuthStatus(b)) + it.events)
+                    }
                 }
-                isAuthenticated = true
-                phase = Phase.ACCEPTED
-                events += Event.Authenticated
+                if (!isAuthenticated) {
+                    if (phase != Phase.AUTHENTICATING ||
+                        !authenticationWriteSubmitted || pairing.key?.size != 8) {
+                        return fail("Auth result without a submitted key exchange/proof")
+                    }
+                    isAuthenticated = true
+                    phase = Phase.ACCEPTED
+                    events += Event.Authenticated
+                    updateReadiness(events)
+                }
+            }
+            control(0x4F) -> {
+                if (!isAuthenticated) {
+                    if (phase != Phase.AUTHENTICATING ||
+                        !authenticationWriteSubmitted || pairing.key?.size != 8) {
+                        return fail("Pair acceptance without a submitted key exchange/proof")
+                    }
+                    isAuthenticated = true
+                    phase = Phase.ACCEPTED
+                    events += Event.Authenticated
+                    updateReadiness(events)
+                }
             }
             has(0x45) -> {
                 if (b.size < 5) return fail("Truncated dashboard status")
-                isReady = isAuthenticated && b[4] == 1
-                if (isAuthenticated) phase = if (isReady) Phase.READY else Phase.ACCEPTED
-                events += Event.Ready(isReady)
+                isDashboardOn = b[4] == 1
+                updateReadiness(events, report = true)
             }
             has(0x00, 0x03) -> writes += listOf(0x00, 0x03, 0x41) + List(13) { 0 }
             has(0x40, 0x41) -> writes += listOf(0x44, 0x34) + List(14) { 0 }
             has(0x44, 0x34) -> {
-                variant = if (b.size > 2) b[2] else 0
+                if (b.size < 3) return fail("Truncated variant response")
+                variant = b[2]
+                initializationStage = 1
+                isInitialized = false
+                updateReadiness(events)
                 writes += listOf(0x44, 0x38)
             }
             has(0x44, 0x38) -> {
+                if (b.size < 4) return fail("Truncated firmware response")
+                if (initializationStage != 1) return Output(events = listOf(Event.Unhandled(b)))
                 firmware = version(b)
+                initializationStage = 2
                 writes += listOf(0x44, 0x39)
             }
-            has(0x44, 0x39) -> events += Event.Firmware(variant, firmware, version(b))
+            has(0x44, 0x39) -> {
+                if (b.size < 4) return fail("Truncated hardware response")
+                if (initializationStage != 2) return Output(events = listOf(Event.Unhandled(b)))
+                initializationStage = 3
+                isInitialized = true
+                events += Event.Firmware(variant, firmware, version(b))
+                updateReadiness(events)
+            }
             b.size >= 3 && b[0] == 0x4B && (b[1] == 0x4C || b[1] == 0x53) -> events += Event.Button(b[2])
             else -> events += Event.Unhandled(b)
         }
@@ -365,15 +416,30 @@ class PMP3Session(
     /** Transport timeout/error ends this attempt, preserving the candidate key. */
     fun abort(reason: String): Output = fail(reason)
 
+    /** Called only for the exact exchange actually submitted to GATT, not when queued. */
+    fun markWriteSubmitted(bytes: Bytes) {
+        if (phase == Phase.AUTHENTICATING && bytes == authenticationWrite) authenticationWriteSubmitted = true
+    }
+
+    private fun updateReadiness(events: MutableList<Event>, report: Boolean = false) {
+        val ready = isAuthenticated && isInitialized && isDashboardOn
+        if (ready != isReady || report) events += Event.Ready(ready)
+        isReady = ready
+        if (isAuthenticated) phase = if (ready) Phase.READY else Phase.ACCEPTED
+    }
+
     private fun fail(reason: String): Output {
         phase = Phase.FAILED
         isAuthenticated = false
         isReady = false
+        isInitialized = false
+        authenticationWrite = null
+        authenticationWriteSubmitted = false
         return Output(events = listOf(Event.Failed(reason)))
     }
 
     companion object {
-        /** Sent once ~3 s after the dashboard reports ready. */
+        /** Android reference: every 3s after initialization, only with ignition off. */
         val heartbeat: Bytes = listOf(0x48, 0x42)
 
         private fun version(b: Bytes) = if (b.size >= 4) "${b[2]}.${b[3]}" else "?"

@@ -127,7 +127,8 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
         private set
     var dashOptions by mutableStateOf(PMP3.DashOptions())
 
-    val isReady get() = state == LinkState.READY
+    val isReady get() = state == LinkState.READY &&
+        (linkProtocol != LinkProtocol.PMP3 || session?.canSendNavigation == true)
     val isConnected
         get() = state in setOf(LinkState.DISCOVERING, LinkState.HANDSHAKING, LinkState.WAITING_FOR_SCOOTER, LinkState.READY, LinkState.UNKNOWN_SERVICE)
 
@@ -160,6 +161,8 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
     private var deviceInfoDeadline: Job? = null
     private val deviceInfoIDs = listOf("2a29", "2a24", "2a26", "2a27", "2a28").map { UUID.fromString("0000$it-0000-1000-8000-00805f9b34fb") }
     private var pmp3Failed = false
+    private var pmp3WriteWakeup: Job? = null
+    private var pmp3WriteNotBefore: Long? = null
     private var handshakeDeadline: Job? = null
     private var writeDeadline: Job? = null
     private var writeStarted = 0L
@@ -366,7 +369,7 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
 
     /** `payload` is the bare 0xC6 dash packet; PMP3 adds its 55 01 05 header, Cobo indicates it as-is. */
     fun sendDash(payload: Bytes) {
-        if (linkProtocol == LinkProtocol.PMP3 && session?.isReady != true) return
+        if (linkProtocol == LinkProtocol.PMP3 && session?.canSendNavigation != true) return
         lastDash = payload
         if (spp != null) return // the SPP stream sends it on its next tick
         if (linkProtocol == LinkProtocol.COBO && serverSession == null) return // the stream picks it up once ready
@@ -390,7 +393,10 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
     }
 
     fun sendRaw(bytes: Bytes) {
-        if (linkProtocol == LinkProtocol.PMP3 && session?.isReady != true) return
+        if (linkProtocol == LinkProtocol.PMP3) {
+            append("PMP3 raw TX blocked; use known navigation actions after authentication")
+            return
+        }
         val link = spp
         when {
             link != null -> {
@@ -449,6 +455,10 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
 
     fun clear() {
         lastMessage = null
+        if (linkProtocol == LinkProtocol.PMP3) {
+            queue.removeAll { it.take(4) == PMP3.dashHeader + PMP3.DASH_TAG }
+            append("PMP3 navigation TX stopped locally; no unverified stop command sent")
+        }
         // Cobo: tell the TFT the route ended (06 03 00) once, then fall back to the idle dash.
         if (lastDash != null && (serverSession != null || spp != null)) stopDashPending = true
         lastDash = null
@@ -489,7 +499,31 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
         val g = gatt ?: return
         val c = writeChar ?: return
         if (writeInFlight || queue.isEmpty()) return
+        if (linkProtocol == LinkProtocol.PMP3) {
+            val remaining = (pmp3WriteNotBefore ?: 0L) - SystemClock.elapsedRealtime()
+            if (remaining > 0) {
+                if (pmp3WriteWakeup == null) {
+                    val expected = session
+                    pmp3WriteWakeup = scope.launch {
+                        delay(remaining)
+                        if (gatt !== g || session !== expected) return@launch
+                        pmp3WriteWakeup = null
+                        pump()
+                    }
+                }
+                return
+            }
+            pmp3WriteNotBefore = null
+        }
         val bytes = queue.removeFirst()
+        if (linkProtocol == LinkProtocol.PMP3) {
+            if (pmp3Failed) { queue.clear(); return }
+            if (bytes.take(4) == PMP3.dashHeader + PMP3.DASH_TAG && session?.canSendNavigation != true) {
+                append("PMP3 queued navigation dropped: authentication/readiness revoked")
+                pump()
+                return
+            }
+        }
         if (linkProtocol == LinkProtocol.PMP3 && bytes.size > maxWriteLength) {
             failPmp3("Write exceeds negotiated GATT limit: ${bytes.size} > $maxWriteLength")
             return
@@ -505,6 +539,7 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
                 failPmp3("GATT write callback timeout (10s)")
             }
         }
+        session?.markWriteSubmitted(bytes)
         if (!write(g, c, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)) {
             writeInFlight = false
             append(L("⚠️ Ghi thất bại", "⚠️ Write failed"))
@@ -522,10 +557,14 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
             g.writeCharacteristic(c)
         }
 
-    private fun apply(out: PMP3Session.Output) {
+    private fun apply(out: PMP3Session.Output, delayMillis: Long = 100) {
         append("PMP3 phase=${session?.phase} writes=${out.writes.map { it.size }} events=${out.events.size}")
         out.events.forEach(::handlePmp3)
         if (pmp3Failed) return
+        if (out.writes.isNotEmpty()) {
+            pmp3WriteNotBefore = SystemClock.elapsedRealtime() + delayMillis
+            append("PMP3 write scheduling delayMs=$delayMillis (Android reference)")
+        }
         out.writes.forEach {
             if (it.take(2) == listOf(0, 1) || it.take(2) == listOf(0, 0x0E)) logSecrets.add(it.drop(2))
             enqueue(it)
@@ -554,10 +593,13 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
             PMP3Session.Event.NewPairingRequested ->
                 append(L("🔑 Xe yêu cầu ghép đôi mới — nếu màn hình xe hỏi, hãy bấm xác nhận", "🔑 Scooter asks for a new pairing — confirm on the TFT if asked"))
             is PMP3Session.Event.AuthStatus -> append(
-                "PMP3 status len=${event.bytes.size} payloadAllZero=${event.bytes.drop(2).all { it == 0 }} meaning=UNVERIFIED; observing until original handshake deadline; no auth granted, no extra TX",
+                "PMP3 auth result len=${event.bytes.size} payloadAllZero=${event.bytes.drop(2).all { it == 0 }}; interpreted by guarded exchange state (Android candidate evidence)",
             )
             is PMP3Session.Event.Failed -> failPmp3(event.reason)
-            PMP3Session.Event.Authenticated -> append(L("✅ Xe chấp nhận thiết bị", "✅ Scooter accepted the phone"))
+            PMP3Session.Event.Authenticated -> {
+                append(L("✅ Xe chấp nhận thiết bị", "✅ Scooter accepted the phone"))
+                if (session?.isInitialized == true) startPmp3KeepAlive()
+            }
             is PMP3Session.Event.Ready -> {
                 changeState(if (event.ready) LinkState.READY else LinkState.HANDSHAKING)
                 append(if (event.ready) L("✅ Màn hình sẵn sàng nhận dẫn đường", "✅ TFT ready for navigation") else L("Màn hình chưa sẵn sàng (45 … 00)", "TFT not ready (45 … 00)"))
@@ -565,11 +607,15 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
                     handshakeDeadline?.cancel()
                     handshakeDeadline = null
                     startPmp3KeepAlive()
-                } else pmp3KeepAlive?.cancel()
+                } else {
+                    lastDash = null
+                    queue.removeAll { it.take(4) == PMP3.dashHeader + PMP3.DASH_TAG }
+                }
             }
             is PMP3Session.Event.Firmware -> {
                 firmwareInfo = "variant ${event.variant} · fw ${event.firmware} · hw ${event.hardware}"
                 append("Firmware: $firmwareInfo")
+                if (session?.isAuthenticated == true) startPmp3KeepAlive()
             }
             is PMP3Session.Event.Button -> append(L("Nút trên xe: ${event.code}", "Scooter button: ${event.code}"))
             is PMP3Session.Event.Unhandled -> append(L("(chưa xử lý) ${Hex.encode(event.bytes)}", "(unhandled) ${Hex.encode(event.bytes)}"))
@@ -577,22 +623,27 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
     }
 
     private fun startPmp3KeepAlive() {
+        val expected = session ?: return
+        if (!expected.isAuthenticated || !expected.isInitialized) return
         pmp3KeepAlive?.cancel()
         pmp3KeepAlive = scope.launch {
-            delay(3_000)
-            if (!isReady) return@launch
-            enqueue(PMP3Session.heartbeat)
-            // The dash is refreshed several times a second by the reference client; resend each second.
-            while (isActive && isReady) {
-                delay(1_000)
+            var tick = 0
+            while (isActive && session === expected && expected.isAuthenticated && expected.isInitialized) {
+                if (tick % 3 == 0 && !expected.isDashboardOn && queue.isEmpty()) enqueue(PMP3Session.heartbeat)
                 val dash = lastDash
-                if (dash != null && queue.isEmpty()) sendDash(dash)
+                if (isReady && dash != null && queue.isEmpty()) sendDash(dash)
+                tick = (tick + 1) % 3
+                delay(1_000)
             }
         }
     }
 
     /** Clears the central link only; a running Cobo data link is unaffected. */
     private fun resetCentralLink() {
+        pmp3WriteWakeup?.cancel()
+        pmp3WriteWakeup = null
+        pmp3WriteNotBefore = null
+        if (linkProtocol == LinkProtocol.PMP3) lastDash = null
         deviceInfoReads.clear()
         deviceInfoDeadline?.cancel()
         deviceInfoDeadline = null
@@ -948,7 +999,7 @@ class VespaBLE(private val context: Context, private val settings: Settings, pri
             failPmp3("Handshake deadline (30s diagnostic policy, not a protocol field)")
         }
         append("PMP3 identity=name ASCII <=20 bytes, no NUL/padding (format unverified); firmware unknown until exchange")
-        apply(s.start())
+        apply(s.start(), delayMillis = 300)
     }
 
     private fun received(uuid: String, bytes: Bytes) {

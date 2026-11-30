@@ -1,6 +1,6 @@
 # Mainland Vespa 180 Tech PMP3 investigation
 
-Status: diagnostic/connection-lifecycle fixes only. Successful mainland first pairing is NOT established. No firmware changes, vehicle-control messages, auth bypass, map changes, or new proprietary commands.
+Current implementation: [PMP3 compatibility v3](pmp3-v3-compatibility.md). The sections below preserve the chronological v1/v2 investigation; the v3 document supersedes their status interpretation, readiness and heartbeat policies. Successful mainland first pairing is NOT established. V2 is not a demonstrated pairing fix. No firmware changes, vehicle-control messages, auth bypass or map changes.
 
 ## Evidence and limits
 
@@ -17,7 +17,7 @@ Status: diagnostic/connection-lifecycle fixes only. Successful mainland first pa
 3. Vespa Snoop developer site: https://steelbytes.com/vespasnoop/ and official listing https://play.google.com/store/apps/details?id=com.steelbytes.vespasnoop . Lists PMP3/MIA and warns features depend on vehicle.
 4. Snoop author's first-person protocol statement (2025-06-03): https://www.apriliaforum.com/forums/archive/index.php/t-372170.html . Describes PMP3 as HELLA; no wire specification.
 
-Neither vendor page supplies a direct APK with an analysis permission/license established here. No unofficial APK mirror was used. JADX comparison remains conditional on obtaining an authorized APK and verifying its origin/analysis conditions; no inferred byte format is presented as a decompilation finding.
+At the initial audit neither vendor page supplied a direct APK; no APK comparison had been performed. The subsequent local candidate-package comparison, its third-party provenance, and its limits are documented below. This does not establish an official iOS success capture.
 
 ## Audit of the wire format (unchanged)
 
@@ -63,3 +63,21 @@ Important correction: the first diagnostic interpreted the all-zero status as a 
 V2 records all well-formed 0001 statuses as UNVERIFIED and keeps the original 30s handshake deadline (status packets do not extend it). It sends no reply to that status and never grants authentication or readiness from it. Only an actual 0F request can initiate the inherited new-key flow; acceptance and ready notifications remain required. Timeout, GATT errors and missing-key challenges still terminate and suspend retries. This is passive observation, not a compatibility-success claim. Phone-name encoding, ID generation, padding and wire commands are unchanged.
 
 Matching Swift/Kotlin tests now replay the observed 16/8/19 byte lengths, assert zero extra writes/authorization on status, allow a hypothetical delayed 0F followed by normal authentication, and assert timeout ends observation and ignores late packets. The delayed-0F test is synthetic coverage, not an observed device behavior. Kotlin local verification: 97 tests passed.
+
+## Subsequent Android candidate-package comparison (2026-11-30)
+
+The user requested reference-app analysis instead of speculative device retries. A locally obtained Android Vespa candidate package (public package ID `it.piaggio.vespasport`, version 2.12.6 / 10251619) and a Snoop 2.3.3 candidate were examined with standalone JADX CLI 1.5.6. The Vespa package ID/publisher were cross-checked against the official Google Play listing. Packages came from third-party distribution, not from the user's installed apps or directly from Google Play; signer metadata matching download-page declarations is not full cryptographic origin verification. These candidates are not the user's iOS app and no successful official-app traffic was captured. No APK was executed or modified.
+
+Vespa base APK SHA-256: `73f119187ba94683af4d9f0cc7ce07c20ea39b963ea4766d2afe87d104c0086c`. Snoop APK SHA-256: `a711fa0b16e68f5f8e6347a79a5e35f8e10b1888df18af5dc2d10e90c86fcb57`. Third-party binaries, decompiled code and internal identifiers are deliberately excluded from this repository. The main candidate's relevant classes decompiled successfully; critical length/status/delay decisions were also checked in fallback instruction output. Snoop's whole-package decompilation reported 108 errors, so it supplies limited corroboration only.
+
+Own interoperability findings:
+
+- The main candidate's upper PMP3 connection layer calls the examined BLE implementation; it is more than a package-string match, although runtime path selection on the user's iOS app remains unknown.
+- Its client ID uses the same persisted timestamp-hex construction, including inserting a zero before the final digit when necessary. At present-day timestamps this agrees with the existing eight-byte VesNavi ID. No evidence supports changing that wire field.
+- Its 0E request is a 16-byte zero-padded message. Its name reply is `00 0E` followed by up to 20 encoded name bytes, without an extra NUL or fixed-length padding. The candidate uses default string-to-byte encoding; this does not establish an ASCII-only specification. For the observed ASCII `iPhone`, the reply matches VesNavi's eight bytes. Non-ASCII behavior remains a separate unverified compatibility issue.
+- Both candidates treat `00 01` with an all-zero payload as authentication failure. This supersedes v2's claim that no reference interpretation is available. It supports rejection semantics, but does not identify why this device rejects the attempt or prove that its firmware matches the Android candidate in every state.
+- A real 0F request precedes first-pairing material. The private trace ends before that exchange, so it cannot validate the proof algorithm or key generation on this firmware.
+- The main candidate has distinct success paths: 4F for new pairing, and a nonzero 0001 result for saved-key authentication. Requiring 4F after every saved-key proof can therefore block a valid reconnect. Any future support for that path must require a valid stored key and a proof actually sent in the current attempt; an unsolicited nonzero packet must never grant authorization. This does not explain the observed all-zero first-pair failure.
+- The main candidate schedules its ID write after 300ms and its name reply after 100ms. VesNavi's observed writes are immediate. This is a concrete timing difference, not proof of a firmware-required minimum or a guaranteed fix. The candidates differ in scheduling strategy; do not label a copied delay as a verified cause.
+
+Correction of the v2 recommendation: immediate disconnection censored subsequent notifications, but two reference implementations now support the failure interpretation. Waiting for a hypothetical delayed 0F is no longer the primary proposed remedy. V2 remains passive diagnostic coverage and is not recommended as an established compatibility update. No speculative phone-name, padding, ID, or timing change was made during this comparison. First-pairing registration state, OS-level association and timing remain hypotheses until supported by matching evidence.

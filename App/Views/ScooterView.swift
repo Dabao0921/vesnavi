@@ -26,6 +26,12 @@ struct ScooterView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
+                    } else if ble.linkProtocol == .pmp3 {
+                        Text(L("PMP3: dữ liệu quãng đường và động cơ chưa được hỗ trợ. Xem trạng thái xác thực trong trang PMP3.",
+                               "PMP3 mileage and engine data are not supported yet. Check authentication on the PMP3 page."))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 24)
                     } else if ble.isReady {
                         Text(L("Đang chờ dữ liệu từ xe…", "Waiting for data from the scooter…"))
                             .font(.subheadline)
@@ -37,6 +43,13 @@ struct ScooterView: View {
                     FuelCard()
                     MaintenanceCard()
                     TripsCard()
+                    NavigationLink { PMP3DebugView() } label: {
+                        Label("PMP3 / 180 Tech", systemImage: "antenna.radiowaves.left.and.right")
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .card(padding: 14)
+                    }
+                    .buttonStyle(.plain)
                     NavigationLink {
                         BluetoothLabView()
                     } label: {

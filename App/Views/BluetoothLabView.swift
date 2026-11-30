@@ -19,6 +19,9 @@ struct BluetoothLabView: View {
     var body: some View {
         @Bindable var ble = model.vespa
         Form {
+            Section {
+                NavigationLink("PMP3 / 180 Tech") { PMP3DebugView() }
+            }
             Section(L("Trạng thái", "Status")) {
                 LabeledContent(L("Kết nối", "Connection"), value: ble.state.title)
                 if let name = ble.connectedName { LabeledContent("Xe", value: name) }
@@ -88,7 +91,7 @@ struct BluetoothLabView: View {
             } footer: {
                 Text(L("Cần trạng thái ✅ Sẵn sàng. Hoặc vào màn hình chính → chọn điểm đến → Mô phỏng: hướng rẽ sẽ được gửi lên xe liên tục.", "Needs ✅ Ready. Or on the main screen pick a destination → Simulation: turns are sent to the scooter continuously."))
             }
-            .disabled(!ble.isConnected)
+            .disabled(!ble.isReady)
 
             Section {
                 TextField(L("Dòng 1", "Line 1"), text: $popupLine1)
@@ -121,7 +124,7 @@ struct BluetoothLabView: View {
                 }
                 .disabled(Hex.decode(rawHex)?.isEmpty ?? true)
             }
-            .disabled(!ble.isConnected)
+            .disabled(!ble.isReady || ble.linkProtocol == .pmp3)
 
             if !ble.gattTable.isEmpty {
                 Section(L("Dịch vụ GATT", "GATT services")) {
@@ -167,7 +170,7 @@ struct BluetoothLabView: View {
 }
 
 /// Log text produced lazily when the share sheet asks for it.
-private struct LogExport: Transferable {
+struct LogExport: Transferable {
     let ble: VespaBLE
 
     static var transferRepresentation: some TransferRepresentation {

@@ -61,6 +61,18 @@ final class VespaBLE: NSObject, DashboardSink {
     private(set) var lastMessage: String?
     private(set) var pairing: PMP3Pairing?
     private(set) var linkProtocol: LinkProtocol?
+    private(set) var pmp3BLEConnected = false
+    private(set) var pmp3Phase: PMP3Session.Phase = .idle
+    private(set) var pmp3Authenticated = false
+    private(set) var pmp3DashboardOn = false
+    private(set) var pmp3Initialized = false
+    private(set) var pmp3Ready = false
+    /// Local navigation TX only. A GATT acknowledgement does not confirm an arrow on the TFT.
+    private(set) var pmp3NavigationActive = false
+    private(set) var pmp3NavigationWrites = 0
+    private(set) var pmp3LastWrite: String?
+    private(set) var pmp3Failure: String?
+    private(set) var deviceInformation: [String: String] = [:]
     /// Live engine data (PMP2/Cobo scooters only); nil until the first data frame.
     private(set) var telemetry: ScooterTelemetry?
     private(set) var telemetryAt: Date?
@@ -120,7 +132,9 @@ final class VespaBLE: NSObject, DashboardSink {
         }
     }
 
-    var isReady: Bool { state == .ready }
+    var isReady: Bool {
+        linkProtocol == .pmp3 ? pmp3Ready && pmp3Authenticated && pairing?.key?.count == 8 : state == .ready
+    }
     var isConnected: Bool { [.discovering, .handshaking, .waitingForScooter, .ready, .unknownService].contains(state) }
 
     // Central side (PMP3 link, or the Cobo key link).
@@ -145,8 +159,12 @@ final class VespaBLE: NSObject, DashboardSink {
     @ObservationIgnored private var writeDeadline: Task<Void, Never>?
     @ObservationIgnored private var writeStarted: TimeInterval?
     @ObservationIgnored private var inFlightLength = 0
+    @ObservationIgnored private var inFlightBytes: [UInt8] = []
     @ObservationIgnored private var lastLogTick = ProcessInfo.processInfo.systemUptime
     @ObservationIgnored private var pmp3KeepAlive: Task<Void, Never>?
+    @ObservationIgnored private var pmp3WriteWakeup: Task<Void, Never>?
+    @ObservationIgnored private var pmp3WriteNotBefore: TimeInterval?
+    @ObservationIgnored private var pmp3HandshakeLog: [LogLine] = []
 
     // Server side (Cobo data link).
     @ObservationIgnored private var peripheralManager: CBPeripheralManager?
@@ -297,6 +315,8 @@ final class VespaBLE: NSObject, DashboardSink {
 
     /// Next connection starts a brand-new pairing (the TFT may ask to confirm).
     func forgetPairing() {
+        // Forgetting a live PMP3 identity must also revoke the current session.
+        if linkProtocol == .pmp3 { disconnect() }
         if let id = peripheral?.identifier ?? lastPeripheralID {
             UserDefaults.standard.removeObject(forKey: Keys.pairing(id))
         }
@@ -307,7 +327,7 @@ final class VespaBLE: NSObject, DashboardSink {
 
     /// `payload` is the bare 0xC6 dash packet; PMP3 adds its 55 01 05 header, Cobo indicates it as-is.
     func sendDash(_ payload: [UInt8]) {
-        if linkProtocol == .pmp3 && session?.isReady != true { return }
+        if linkProtocol == .pmp3 && (session?.canSendNavigation != true || !isReady) { return }
         lastDash = payload
         if linkProtocol == .cobo && server == nil {
             return  // Cobo dash only goes over the data link; the stream picks lastDash up once ready.
@@ -334,11 +354,14 @@ final class VespaBLE: NSObject, DashboardSink {
     }
 
     func sendRaw(_ bytes: [UInt8]) {
-        if linkProtocol == .pmp3 && session?.isReady != true { return }
+        if linkProtocol == .pmp3 {
+            append("PMP3 raw TX blocked; use known navigation actions after authentication")
+            return
+        }
         if server != nil { indicate(bytes) } else { enqueue(bytes) }
     }
 
-    func clearLog() { log.removeAll() }
+    func clearLog() { log.removeAll(); pmp3HandshakeLog.removeAll() }
 
     /// App-side events worth having in a bug report (navigation, speed-limit lookups).
     func note(_ text: String) { append(text) }
@@ -348,14 +371,20 @@ final class VespaBLE: NSObject, DashboardSink {
     func exportLog(redacted: Bool = false) -> String {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var lines = ["VesNavi — Bluetooth log (PMP3 status observation v2)",
+        var lines = ["VesNavi — Bluetooth log (PMP3 compatibility v3)",
                      "App version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))",
                      "iOS \(UIDevice.current.systemVersion) · \(UIDevice.current.model)",
                      "Scooter: \(connectedName ?? "-") · state: \(state) · protocol: \(linkProtocol?.rawValue ?? "-") · fw: \(firmwareInfo ?? "-")",
                      "Cobo: answer=\(coboAnswer.map { Hex.encode($0, separator: "") } ?? "-") · data link: \(server.map { "\($0.stage)" } ?? "-")",
                      "Pairing: id=\(pairing.map { Hex.encode($0.deviceID, separator: "") } ?? "-") key=\(pairing?.key.map { Hex.encode($0, separator: "") } ?? "-")",
+                     "PMP3: BLE=\(pmp3BLEConnected) phase=\(pmp3Phase.rawValue) authenticated=\(pmp3Authenticated) initialized=\(pmp3Initialized) dashboardOn=\(pmp3DashboardOn) ready=\(pmp3Ready) navigationTX=\(pmp3NavigationActive) navWriteCallbacks=\(pmp3NavigationWrites); TFT display acknowledgement=unavailable",
+                     "PMP3 failure: \(pmp3Failure ?? "-")",
+                     "Device Information: \(deviceInformation.keys.sorted().map { "\($0)=\(deviceInformation[$0] ?? "-")" }.joined(separator: "; "))",
                      "", "GATT:"] + gattTable + ["", "LOG:"]
-        lines += log.map { "\(f.string(from: $0.time))  \($0.text)" }
+        // Repeated C6 updates may trim the rolling log. Keep handshake evidence separately.
+        let retained = Set(pmp3HandshakeLog.map(\.id))
+        let exportLines = (pmp3HandshakeLog + log.filter { !retained.contains($0.id) }).sorted { $0.time < $1.time }
+        lines += exportLines.map { "\(f.string(from: $0.time))  \($0.text)" }
         let text = lines.joined(separator: "\n")
         guard redacted else { return text }
         let strangers = discovered.filter { !$0.isLikelyVespa && !["(không tên)", "(no name)"].contains($0.name) }.map(\.name)
@@ -375,6 +404,11 @@ final class VespaBLE: NSObject, DashboardSink {
 
     func clear() {
         lastMessage = nil
+        pmp3NavigationActive = false
+        if linkProtocol == .pmp3 {
+            queue.removeAll { $0.starts(with: PMP3.dashHeader + [PMP3.dashTag]) }
+            append("PMP3 navigation TX stopped locally; no unverified stop command sent")
+        }
         // Cobo: tell the TFT the route ended (06 03 00) once, then fall back to the idle dash.
         if lastDash != nil, server != nil { stopDashPending = true }
         lastDash = nil
@@ -391,6 +425,10 @@ final class VespaBLE: NSObject, DashboardSink {
         let delta = (now - lastLogTick) * 1000
         lastLogTick = now
         log.append(LogLine(time: Date(), text: String(format: "[mono=%.3f delta=%.1fms] ", now, delta) + text))
+        if linkProtocol == .pmp3, session?.isReady != true, let line = log.last {
+            pmp3HandshakeLog.append(line)
+            if pmp3HandshakeLog.count > 600 { pmp3HandshakeLog.removeFirst(pmp3HandshakeLog.count - 600) }
+        }
         // Trim in batches: removeFirst shifts the whole array, so don't do it on every line.
         if log.count > 2500 { log.removeFirst(log.count - 2000) }
     }
@@ -406,7 +444,31 @@ final class VespaBLE: NSObject, DashboardSink {
 
     private func pump() {
         guard !writeInFlight, let p = peripheral, let c = writeChar, !queue.isEmpty else { return }
+        if linkProtocol == .pmp3, let deadline = pmp3WriteNotBefore {
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            if remaining > 0 {
+                if pmp3WriteWakeup == nil {
+                    let expected = session
+                    pmp3WriteWakeup = Task { [weak self] in
+                        do { try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) } catch { return }
+                        guard let self, self.session === expected, self.peripheral == p else { return }
+                        self.pmp3WriteWakeup = nil
+                        self.pump()
+                    }
+                }
+                return
+            }
+            pmp3WriteNotBefore = nil
+        }
         let bytes = queue.removeFirst()
+        if linkProtocol == .pmp3 {
+            guard !pmp3Failed else { queue.removeAll(); return }
+            if bytes.starts(with: PMP3.dashHeader + [PMP3.dashTag]), session?.canSendNavigation != true {
+                append("PMP3 queued navigation dropped: authentication/readiness revoked")
+                pump()
+                return
+            }
+        }
         if linkProtocol == .pmp3 && bytes.count > p.maximumWriteValueLength(for: .withResponse) {
             failPMP3("Write exceeds negotiated GATT limit: \(bytes.count)")
             return
@@ -414,6 +476,7 @@ final class VespaBLE: NSObject, DashboardSink {
         writeInFlight = true
         writeStarted = ProcessInfo.processInfo.systemUptime
         inFlightLength = bytes.count
+        inFlightBytes = bytes
         append("TX char=\(c.uuid) len=\(bytes.count) type=withResponse phase=\(session?.phase.rawValue ?? "-") \(Hex.encode(bytes))")
         if linkProtocol == .pmp3 {
             writeDeadline?.cancel()
@@ -422,13 +485,21 @@ final class VespaBLE: NSObject, DashboardSink {
                 self?.failPMP3("GATT write callback timeout (10s)")
             }
         }
+        session?.markWriteSubmitted(bytes)
         p.writeValue(Data(bytes), for: c, type: .withResponse)
     }
 
-    private func apply(_ out: PMP3Session.Output) {
+    private func apply(_ out: PMP3Session.Output, delay: TimeInterval = 0.1) {
+        syncPMP3State()
         append("PMP3 phase=\(session?.phase.rawValue ?? "-") writes=\(out.writes.map(\.count)) events=\(out.events.count)")
         for event in out.events { handle(event) }
         guard !pmp3Failed else { return }
+        // Android reference schedules name/key/proof responses after 100ms, identity after 300ms.
+        // Compatibility timing, not a proven minimum imposed by mainland firmware.
+        if !out.writes.isEmpty {
+            pmp3WriteNotBefore = ProcessInfo.processInfo.systemUptime + delay
+            append("PMP3 write scheduling delayMs=\(Int(delay * 1000)) (Android reference)")
+        }
         for w in out.writes {
             if w.starts(with: [0, 1]) { logSecrets.insert(Array(w.dropFirst(2))) }
             if w.starts(with: [0, 0x0E]) { logSecrets.insert(Array(w.dropFirst(2))) }
@@ -443,6 +514,8 @@ final class VespaBLE: NSObject, DashboardSink {
         autoConnectOnDiscovery = false
         append("PMP3 failed: \(reason); disconnecting, automatic retry suspended until manual Connect")
         resetCentralLink()
+        pmp3Phase = .failed
+        pmp3Failure = reason
         state = .idle
         if let p = peripheral { central?.cancelPeripheralConnection(p) }
     }
@@ -460,11 +533,12 @@ final class VespaBLE: NSObject, DashboardSink {
         case .newPairingRequested:
             append(L("🔑 Xe yêu cầu ghép đôi mới — nếu màn hình xe hỏi, hãy bấm xác nhận", "🔑 Scooter asks for a new pairing — confirm on the TFT if asked"))
         case .authStatus(let bytes):
-            append("PMP3 status len=\(bytes.count) payloadAllZero=\(bytes.dropFirst(2).allSatisfy { $0 == 0 }) meaning=UNVERIFIED; observing until original handshake deadline; no auth granted, no extra TX")
+            append("PMP3 auth result len=\(bytes.count) payloadAllZero=\(bytes.dropFirst(2).allSatisfy { $0 == 0 }); interpreted by guarded exchange state (Android candidate evidence)")
         case .failed(let reason):
             failPMP3(reason)
         case .authenticated:
             append(L("✅ Xe chấp nhận thiết bị", "✅ Scooter accepted the phone"))
+            if session?.isInitialized == true { startPMP3KeepAlive() }
         case .ready(let ready):
             state = ready ? .ready : .handshaking
             append(ready ? L("✅ Màn hình sẵn sàng nhận dẫn đường", "✅ TFT ready for navigation") : L("Màn hình chưa sẵn sàng (45 … 00)", "TFT not ready (45 … 00)"))
@@ -472,10 +546,15 @@ final class VespaBLE: NSObject, DashboardSink {
                 handshakeDeadline?.cancel()
                 handshakeDeadline = nil
                 startPMP3KeepAlive()
-            } else { pmp3KeepAlive?.cancel() }
+            } else {
+                pmp3NavigationActive = false
+                lastDash = nil
+                queue.removeAll { $0.starts(with: PMP3.dashHeader + [PMP3.dashTag]) }
+            }
         case .firmware(let variant, let fw, let hw):
             firmwareInfo = "variant \(variant) · fw \(fw) · hw \(hw)"
             append("Firmware: \(firmwareInfo ?? "")")
+            if session?.isAuthenticated == true { startPMP3KeepAlive() }
         case .button(let b):
             append(L("Nút trên xe: \(b)", "Scooter button: \(b)"))
         case .unhandled(let b):
@@ -484,18 +563,31 @@ final class VespaBLE: NSObject, DashboardSink {
     }
 
     private func startPMP3KeepAlive() {
+        guard let expected = session, expected.isAuthenticated, expected.isInitialized else { return }
         pmp3KeepAlive?.cancel()
         pmp3KeepAlive = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard let self, self.isReady else { return }
-            self.enqueue(PMP3Session.heartbeat)
-            // The reference client refreshes the dash several times a second; resend the last packet each second.
+            guard let self else { return }
+            var tick = 0
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard self.isReady else { return }
-                if let dash = self.lastDash, self.queue.isEmpty { self.sendDash(dash) }
+                guard self.session === expected, expected.isAuthenticated, expected.isInitialized else { return }
+                // Main Android reference: every 3s after initialization, only while ignition is off.
+                if tick % 3 == 0, !expected.isDashboardOn, self.queue.isEmpty {
+                    self.enqueue(PMP3Session.heartbeat)
+                }
+                if self.isReady, let dash = self.lastDash, self.queue.isEmpty { self.sendDash(dash) }
+                tick = (tick + 1) % 3
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
             }
         }
+    }
+
+    private func syncPMP3State() {
+        pmp3Phase = session?.phase ?? .idle
+        pmp3Authenticated = session?.isAuthenticated == true
+        pmp3DashboardOn = session?.isDashboardOn == true
+        pmp3Initialized = session?.isInitialized == true
+        pmp3Ready = session?.canSendNavigation == true
+        if !pmp3Ready { pmp3NavigationActive = false }
     }
 
     private func armDeviceInfoDeadline() {
@@ -531,9 +623,15 @@ final class VespaBLE: NSObject, DashboardSink {
         writeDeadline = nil
         writeStarted = nil
         inFlightLength = 0
+        inFlightBytes = []
         pmp3KeepAlive?.cancel()
         pmp3KeepAlive = nil
+        pmp3WriteWakeup?.cancel()
+        pmp3WriteWakeup = nil
+        pmp3WriteNotBefore = nil
         session = nil
+        syncPMP3State()
+        if linkProtocol == .pmp3 { lastDash = nil }
         keyFetch = nil
         writeChar = nil
         queue.removeAll()
@@ -940,10 +1038,15 @@ extension VespaBLE: CBCentralManagerDelegate {
             guard peripheral == self.peripheral else { return }
             pmp3Failed = false
             gattTable.removeAll()
+            deviceInformation.removeAll()
+            pmp3Failure = nil
+            pmp3NavigationWrites = 0
+            pmp3LastWrite = nil
             firmwareInfo = nil
             connectedName = peripheral.name
             state = .discovering
             resetCentralLink()
+            pmp3BLEConnected = false
             UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: Keys.lastPeripheral)
             append(L("Đã kết nối \(peripheral.name ?? "") — đọc toàn bộ dịch vụ", "Connected \(peripheral.name ?? "") — reading all services"))
             peripheral.discoverServices(nil)
@@ -953,6 +1056,8 @@ extension VespaBLE: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         let msg = error?.localizedDescription ?? "?"
         MainActor.assumeIsolated {
+            guard peripheral == self.peripheral else { return }
+            pmp3BLEConnected = false
             append(L("Kết nối thất bại: \(msg)", "Connection failed: \(msg)"))
             state = .idle
             reconnectIfRemembered()
@@ -963,11 +1068,14 @@ extension VespaBLE: CBCentralManagerDelegate {
         let msg = error?.localizedDescription ?? L("bình thường", "normal")
         MainActor.assumeIsolated {
             guard peripheral == self.peripheral else { return }
+            pmp3BLEConnected = false
             if linkProtocol == .pmp3, session?.isReady != true, !userDisconnected {
                 pmp3Failed = true
+                if pmp3Failure == nil { pmp3Failure = "Disconnected before authenticated readiness: \(msg)" }
                 append("PMP3 disconnected before authenticated readiness; automatic retry suspended")
             }
             resetCentralLink()
+            if pmp3Failed { pmp3Phase = .failed }
             connectedName = nil
             if awaitingScooter || server != nil {
                 // Expected: we closed the Cobo key link ourselves; the data link takes over.
@@ -999,6 +1107,7 @@ extension VespaBLE: CBPeripheralDelegate {
             append(L("Dịch vụ: \(services.map(\.uuid.uuidString).joined(separator: ", "))", "Services: \(services.map(\.uuid.uuidString).joined(separator: ", "))"))
             if services.contains(where: { $0.uuid == CBUUID(string: PMP3.serviceUUID) }) {
                 linkProtocol = .pmp3
+                pmp3BLEConnected = true
             } else if services.contains(where: { $0.uuid == CBUUID(string: Cobo.serviceUUID) }) {
                 linkProtocol = .cobo
                 if !coboServiceAdded { append(L("⚠️ Dịch vụ máy chủ Cobo trên iPhone chưa sẵn sàng", "⚠️ Cobo GATT service on the iPhone not ready")) }
@@ -1102,7 +1211,7 @@ extension VespaBLE: CBPeripheralDelegate {
                 self?.failPMP3("Handshake deadline (30s diagnostic policy, not a protocol field)")
             }
             append("PMP3 identity=name ASCII <=20 bytes, no NUL/padding (format unverified); firmware unknown until exchange")
-            apply(s.start())
+            apply(s.start(), delay: 0.3)
         }
     }
 
@@ -1115,6 +1224,7 @@ extension VespaBLE: CBPeripheralDelegate {
                 guard deviceInfoReads.first?.uuid == characteristic.uuid else { return }
                 deviceInfoDeadline?.cancel()
                 let value = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .controlCharacters)
+                deviceInformation[uuid.uuidString] = error == nil && !value.isEmpty ? value : "unavailable"
                 append("DIS char=\(uuid) len=\(bytes.count) text=\(value) hex=\(Hex.encode(bytes)) error=\(error?.localizedDescription ?? "none")")
                 deviceInfoReads.removeFirst()
                 readNextDeviceInfo()
@@ -1137,6 +1247,13 @@ extension VespaBLE: CBPeripheralDelegate {
             let elapsed = writeStarted.map { (ProcessInfo.processInfo.systemUptime - $0) * 1000 } ?? -1
             append("WRITE_CALLBACK char=\(characteristic.uuid) len=\(inFlightLength) elapsedMs=\(elapsed) error=\(msg ?? "none")")
             guard characteristic.uuid == writeChar?.uuid else { return }
+            if linkProtocol == .pmp3 {
+                pmp3LastWrite = "\(inFlightLength) bytes · \(msg ?? "GATT accepted")"
+                if msg == nil, inFlightBytes.starts(with: PMP3.dashHeader + [PMP3.dashTag]) {
+                    pmp3NavigationWrites += 1
+                    pmp3NavigationActive = isReady && lastDash != nil
+                }
+            }
             writeDeadline?.cancel()
             writeStarted = nil
             if let msg, linkProtocol == .pmp3 { failPMP3("GATT write: \(msg)"); return }

@@ -85,11 +85,13 @@ final class PMP3Tests: XCTestCase {
         XCTAssertEqual(s.handle([0, 0, 0, 0x0E]).writes, [[0x00, 0x0E] + Array("iPhone cua Son".utf8)])
 
         let pair = s.handle([0, 0, 0, 0x0F])
+        pair.writes.forEach { s.markWriteSubmitted($0) }
         XCTAssertEqual(pair.writes, [[0x00, 0x01, 0xAA, 0xBB, 1, 2, 3, 4, 5, 6]])
         XCTAssertTrue(pair.events.contains(.newPairingRequested))
         XCTAssertEqual(s.pairing.key, [0xAA, 0xBB, 1, 2, 3, 4, 5, 6])
 
         XCTAssertEqual(s.handle([0, 0, 0, 0x4F]).events, [.authenticated])
+        _ = s.handle([0x44,0x34,0]); _ = s.handle([0x44,0x38,2,60]); _ = s.handle([0x44,0x39,2,0])
         XCTAssertEqual(s.handle([0x45, 0, 0, 0, 1]).events, [.ready(true)])
         XCTAssertTrue(s.isReady)
     }
@@ -99,8 +101,9 @@ final class PMP3Tests: XCTestCase {
         let s = session(PMP3Pairing(deviceID: [1, 2, 3, 4, 5, 6, 7, 8], key: key))
         XCTAssertTrue(s.start().events.isEmpty, "known pairing → no pairingChanged event")
         let out = s.handle([0x00, 0x00, 0x11, 0x22, 0x33, 0x44])
+        out.writes.forEach { s.markWriteSubmitted($0) }
         XCTAssertEqual(out.writes, [[0x00, 0x01] + Hex.decode("FCCE14AA45680772")!])
-        XCTAssertEqual(s.handle([0x00, 0x01, 0x01]).events, [.authStatus([0,1,1])])
+        XCTAssertEqual(s.handle([0x00, 0x01, 0x01]).events, [.authStatus([0,1,1]), .authenticated])
         XCTAssertTrue(s.handle([0x00, 0x01, 0x00]).events.contains(.authStatus([0,1,0])))
     }
 

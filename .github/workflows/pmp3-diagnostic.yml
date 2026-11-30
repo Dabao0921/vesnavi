@@ -1,4 +1,4 @@
-name: PMP3 diagnostic IPA
+name: PMP3 compatibility IPA
 on:
   push:
     branches: [fix/pmp3-mainland-pairing]
@@ -45,12 +45,12 @@ jobs:
         run: |
           git rev-parse HEAD > build-identity.txt
           xcodebuild -version >> build-identity.txt
-          echo 'Diagnostic build. Mainland pairing success is not yet verified.' >> build-identity.txt
+          echo 'Full VesNavi app with PMP3 compatibility fixes. Mainland hardware success is not yet verified.' >> build-identity.txt
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate project
         run: xcodegen generate
-      - name: Build unsigned diagnostic IPA
+      - name: Build unsigned full IPA
         run: |
           set -euo pipefail
           xcodebuild -project VespaNav.xcodeproj -scheme VespaNav \
@@ -60,14 +60,14 @@ jobs:
             build 2>&1 | tee xcodebuild.log
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/VespaNav.app Payload/
-          zip -qry VesNavi-PMP3-diagnostic.ipa Payload
-          shasum -a 256 VesNavi-PMP3-diagnostic.ipa >> build-identity.txt
+          zip -qry VesNavi-180Tech.ipa Payload
+          shasum -a 256 VesNavi-180Tech.ipa >> build-identity.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: VesNavi-PMP3-diagnostic
+          name: VesNavi-180Tech
           path: |
-            VesNavi-PMP3-diagnostic.ipa
+            VesNavi-180Tech.ipa
             build-identity.txt
             xcodebuild.log
           retention-days: 14

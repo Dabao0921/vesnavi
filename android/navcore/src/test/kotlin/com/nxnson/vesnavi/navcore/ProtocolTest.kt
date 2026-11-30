@@ -330,11 +330,13 @@ class PMP3Test {
         assertEquals(listOf(listOf(0x00, 0x0E) + ascii("Dien thoai cua toi")), s.handle(listOf(0, 0, 0, 0x0E)).writes)
 
         val pair = s.handle(listOf(0, 0, 0, 0x0F))
+        pair.writes.forEach { s.markWriteSubmitted(it) }
         assertEquals(listOf(listOf(0x00, 0x01, 0xAA, 0xBB, 1, 2, 3, 4, 5, 6)), pair.writes)
         assertTrue(PMP3Session.Event.NewPairingRequested in pair.events)
         assertEquals(listOf(0xAA, 0xBB, 1, 2, 3, 4, 5, 6), s.pairing.key)
 
         assertEquals(listOf<PMP3Session.Event>(PMP3Session.Event.Authenticated), s.handle(listOf(0, 0, 0, 0x4F)).events)
+        s.handle(listOf(0x44,0x34,0)); s.handle(listOf(0x44,0x38,2,60)); s.handle(listOf(0x44,0x39,2,0))
         assertEquals(listOf<PMP3Session.Event>(PMP3Session.Event.Ready(true)), s.handle(listOf(0x45, 0, 0, 0, 1)).events)
         assertTrue(s.isReady)
     }
@@ -343,8 +345,10 @@ class PMP3Test {
     fun `challenge uses the stored key`() {
         val s = session(PMP3Pairing(listOf(1, 2, 3, 4, 5, 6, 7, 8), hex("0102030405060708")))
         assertTrue(s.start().events.isEmpty(), "known pairing → no pairingChanged event")
-        assertEquals(listOf(listOf(0x00, 0x01) + hex("FCCE14AA45680772")), s.handle(listOf(0x00, 0x00, 0x11, 0x22, 0x33, 0x44)).writes)
-        assertEquals(listOf<PMP3Session.Event>(PMP3Session.Event.AuthStatus(listOf(0,1,1))), s.handle(listOf(0x00, 0x01, 0x01)).events)
+        val proof = s.handle(listOf(0x00, 0x00, 0x11, 0x22, 0x33, 0x44))
+        assertEquals(listOf(listOf(0x00, 0x01) + hex("FCCE14AA45680772")), proof.writes)
+        proof.writes.forEach { s.markWriteSubmitted(it) }
+        assertEquals(listOf<PMP3Session.Event>(PMP3Session.Event.AuthStatus(listOf(0,1,1)), PMP3Session.Event.Authenticated), s.handle(listOf(0x00, 0x01, 0x01)).events)
         assertTrue(PMP3Session.Event.AuthStatus(listOf(0,1,0)) in s.handle(listOf(0x00, 0x01, 0x00)).events)
     }
 
