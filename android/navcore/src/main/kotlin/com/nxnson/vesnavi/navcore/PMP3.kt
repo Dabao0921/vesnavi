@@ -33,7 +33,8 @@ object PMP3 {
      */
     fun authResponse(key: Bytes, challenge: Bytes): Bytes {
         require(challenge.size >= 4)
-        val k = if (key.size == 8) key else List(8) { 0 }
+        require(key.size == 8)
+        val k = key
         val c = challenge.take(4)
         var v0 = be32(k.subList(0, 4))
         var v1 = be32(k.subList(4, 8))
@@ -227,7 +228,7 @@ object Hex {
     }
 }
 
-/** Persisted per scooter: our client ID and the secret the scooter accepted. */
+/** Persisted per scooter: client ID and candidate key (acceptance is session-scoped). */
 data class PMP3Pairing(
     val deviceID: Bytes,
     /** null until the scooter has asked for a new pairing (`00 00 00 0F`). */
@@ -255,9 +256,16 @@ class PMP3Session(
         data class Firmware(val variant: Int, val firmware: String, val hardware: String) : Event()
         data class Button(val code: Int) : Event()
         data class Unhandled(val bytes: Bytes) : Event()
+        data class Failed(val reason: String) : Event()
     }
 
     data class Output(val writes: List<Bytes> = emptyList(), val events: List<Event> = emptyList())
+
+    enum class Phase { IDLE, IDENTIFYING, AWAITING_PAIRING, AUTHENTICATING, ACCEPTED, READY, FAILED }
+    var phase = Phase.IDLE
+        private set
+    var isAuthenticated = false
+        private set
 
     var pairing: PMP3Pairing = pairing ?: PMP3Pairing(PMP3.makeDeviceID(millis))
         private set
@@ -270,23 +278,39 @@ class PMP3Session(
     /** First write after notifications are enabled: our 8-byte client ID, unframed. */
     fun start(): Output {
         isReady = false
+        isAuthenticated = false
+        phase = Phase.IDENTIFYING
+        variant = 0
+        firmware = ""
+        if (pairing.deviceID.size != 8 || (pairing.key != null && pairing.key?.size != 8)) {
+            return fail("Invalid persisted pairing length; no identity sent")
+        }
         val events = if (pendingPairingEvent) listOf(Event.PairingChanged(pairing)) else emptyList()
         pendingPairingEvent = false
         return Output(listOf(pairing.deviceID), events)
     }
 
     fun handle(b: Bytes): Output {
+        if (phase == Phase.IDLE || phase == Phase.FAILED) return Output()
         fun has(vararg prefix: Int) = b.size >= prefix.size && prefix.indices.all { b[it] == prefix[it] }
         val writes = mutableListOf<Bytes>()
         val events = mutableListOf<Event>()
 
         when {
             // Scooter asks who we are → phone name (ASCII, ≤ 20 bytes).
-            has(0x00, 0x00, 0x00, 0x0E) -> writes += listOf(0x00, 0x0E) + PMP3.encodeText(phoneName, 20)
+            has(0x00, 0x00, 0x00, 0x0E) -> {
+                if (isAuthenticated) return fail("Identity request after acceptance")
+                phase = Phase.AWAITING_PAIRING
+                writes += listOf(0x00, 0x0E) + PMP3.encodeText(phoneName, 20)
+            }
             has(0x00, 0x00, 0x00, 0x0F) -> {
+                if (isAuthenticated) return fail("Pairing request after acceptance")
+                phase = Phase.AUTHENTICATING
                 // New pairing: hand over a fresh secret.
                 if (pairing.key == null) {
-                    pairing = pairing.copy(key = makeKey())
+                    val key = makeKey()
+                    if (key.size != 8 || key[0] == 0 || key[1] == 0x0F) return fail("Invalid generated pairing key")
+                    pairing = pairing.copy(key = key)
                     events += Event.PairingChanged(pairing)
                 }
                 events += Event.NewPairingRequested
@@ -294,13 +318,32 @@ class PMP3Session(
             }
             b.size >= 6 && b[0] == 0 && b[1] == 0 && b[2] != 0 && b[3] != 0x0F -> {
                 // Known device: prove we hold the key.
-                val key = pairing.key ?: List(8) { 0 }
+                val key = pairing.key
+                    ?: return fail("Challenge without stored key; no new-pairing request received")
+                if (key.size != 8) return fail("Invalid stored pairing key")
+                if (isAuthenticated) return fail("Challenge after acceptance")
+                phase = Phase.AUTHENTICATING
                 writes += listOf(0x00, 0x01) + PMP3.authResponse(key, b.subList(2, 6))
             }
-            has(0x00, 0x01) -> events += Event.AuthResult(b.drop(2).any { it != 0 })
-            has(0x00, 0x00, 0x00, 0x4F) -> events += Event.Authenticated
+            has(0x00, 0x01) -> {
+                if (b.size <= 2) return fail("Truncated auth result")
+                // Unknown payload semantics/length. A nonzero result alone never authenticates.
+                val success = b.drop(2).any { it != 0 }
+                events += Event.AuthResult(success)
+                if (!success) events += fail("Scooter rejected pairing (all-zero auth result)").events
+            }
+            has(0x00, 0x00, 0x00, 0x4F) -> {
+                if (phase != Phase.AUTHENTICATING || pairing.key == null) {
+                    return fail("Acceptance without a pairing/challenge exchange")
+                }
+                isAuthenticated = true
+                phase = Phase.ACCEPTED
+                events += Event.Authenticated
+            }
             has(0x45) -> {
-                isReady = b.size >= 5 && b[4] == 1
+                if (b.size < 5) return fail("Truncated dashboard status")
+                isReady = isAuthenticated && b[4] == 1
+                if (isAuthenticated) phase = if (isReady) Phase.READY else Phase.ACCEPTED
                 events += Event.Ready(isReady)
             }
             has(0x00, 0x03) -> writes += listOf(0x00, 0x03, 0x41) + List(13) { 0 }
@@ -318,6 +361,13 @@ class PMP3Session(
             else -> events += Event.Unhandled(b)
         }
         return Output(writes, events)
+    }
+
+    private fun fail(reason: String): Output {
+        phase = Phase.FAILED
+        isAuthenticated = false
+        isReady = false
+        return Output(events = listOf(Event.Failed(reason)))
     }
 
     companion object {
