@@ -100,8 +100,8 @@ final class PMP3Tests: XCTestCase {
         XCTAssertTrue(s.start().events.isEmpty, "known pairing → no pairingChanged event")
         let out = s.handle([0x00, 0x00, 0x11, 0x22, 0x33, 0x44])
         XCTAssertEqual(out.writes, [[0x00, 0x01] + Hex.decode("FCCE14AA45680772")!])
-        XCTAssertEqual(s.handle([0x00, 0x01, 0x01]).events, [.authResult(success: true)])
-        XCTAssertTrue(s.handle([0x00, 0x01, 0x00]).events.contains(.authResult(success: false)))
+        XCTAssertEqual(s.handle([0x00, 0x01, 0x01]).events, [.authStatus([0,1,1])])
+        XCTAssertTrue(s.handle([0x00, 0x01, 0x00]).events.contains(.authStatus([0,1,0])))
     }
 
     func testFirmwareExchange() {
