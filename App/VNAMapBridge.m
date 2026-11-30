@@ -1,7 +1,7 @@
 #import "VNAMapBridge.h"
 #import <AMapNaviKit/AMapNaviKit.h>
 #import <AMapNaviKit/MAMapKit.h>
-#import <AMapNaviKit/AMapUtility.h>
+#import <AMapFoundationKit/AMapUtility.h>
 #import <AMapSearchKit/AMapSearchKit.h>
 #import <AMapFoundationKit/AMapFoundationKit.h>
 
