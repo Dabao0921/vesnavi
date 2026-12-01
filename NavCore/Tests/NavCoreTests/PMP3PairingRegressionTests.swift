@@ -22,6 +22,34 @@ final class PMP3PairingRegressionTests: XCTestCase {
         submitted(s, [0x44,0x38,2,60])
         _ = s.handle([0x44,0x39,2,0])
     }
+    // Replay the observed sequence, with synthetic identity/key and no rider identifiers.
+    func testRecordedPairingThenDashboardOffPreservesCredentialForNextSession() throws {
+        let first = PMP3Session(pairing: nil, phoneName: "iPhone", millis: 123456,
+                                makeKey: { [0xAA,0xBB,1,2,3,4,5,6] })
+        _ = first.start()
+        let nameRequest: [UInt8] = [0,0,0,0x0E] + Array(repeating: 0, count: 12)
+        let status: [UInt8] = [0,1] + Array(repeating: 0, count: 17)
+        _ = first.handle(nameRequest); _ = first.handle(status); _ = first.handle(status)
+        _ = first.handle(nameRequest); _ = first.handle(status)
+        let pair = first.handle([0,0,0,0x0F] + Array(repeating: 0, count: 12))
+        pair.writes.forEach { first.markWriteSubmitted($0) }
+        _ = first.handle([0,0,0,0x4F] + Array(repeating: 0, count: 12))
+        _ = first.handle([0x45,7,0x92,0,1] + Array(repeating: 0, count: 11))
+        XCTAssertTrue(first.canSendNavigation)
+        let saved = try JSONEncoder().encode(first.pairing)
+        for _ in 0..<8 { _ = first.handle([0x45,7,0x8E,0,0] + Array(repeating: 0, count: 11)) }
+        XCTAssertFalse(first.isReady)
+        XCTAssertTrue(first.isAuthenticated, "Power-off is not failed authentication")
+        XCTAssertEqual(try JSONEncoder().encode(first.pairing).count, saved.count)
+        let restored = try JSONDecoder().decode(PMP3Pairing.self, from: saved)
+        XCTAssertEqual(restored, first.pairing)
+        let next = PMP3Session(pairing: restored, phoneName: "iPhone")
+        XCTAssertEqual(next.start().writes, [restored.deviceID])
+        XCTAssertFalse(next.isAuthenticated, "A new link must authenticate again")
+        let proof = next.handle([0,0,0x11,0x22,0x33,0x44])
+        XCTAssertEqual(proof.writes, [[0,1] + PMP3.authResponse(key: restored.key!, challenge: [0x11,0x22,0x33,0x44])])
+    }
+
     func testRecordedPreExchangeStatusForTwoIdentities() {
         // Actual frame lengths, synthetic IDs. No proof/key was submitted.
         for millis in [UInt64(1), UInt64(2)] {

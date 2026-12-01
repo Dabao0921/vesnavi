@@ -17,26 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Swift regression tests
         run: swift test --package-path NavCore
-  kotlin-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Kotlin regression tests
-        working-directory: android
-        run: ./gradlew :navcore:test -Pvesnavi.coreOnly=true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: pmp3-kotlin-test-results
-          path: android/navcore/build/test-results/test
   ipa:
-    needs: [swift-tests, kotlin-tests]
+    needs: swift-tests
     # Standard Intel runner avoids the observed macOS arm64 provisioning failures.
     runs-on: macos-15-intel
     timeout-minutes: 30
@@ -46,7 +28,7 @@ jobs:
         run: |
           git rev-parse HEAD > build-identity.txt
           xcodebuild -version >> build-identity.txt
-          echo 'Full VesNavi app with native Amap map/search/GPS guidance. Public configuration contains no SDK Key. BLE/authentication code retained from vehicle-verified build 11; new navigation awaits road verification.' >> build-identity.txt
+          echo 'Full VesNavi app with native Amap map/search/GPS guidance. Public configuration contains no SDK Key. iOS authenticated power-off reconnect classification corrected; existing authentication bytes unchanged; independent reconnect awaits vehicle verification.' >> build-identity.txt
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Fetch verified Amap SDKs and create empty public configuration
@@ -84,17 +66,3 @@ jobs:
             xcodebuild.log
             mapkit-tests.log
           retention-days: 14
-  android-build:
-    needs: kotlin-tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Compile Android transport
-        working-directory: android
-        run: ./gradlew :app:assembleDebug

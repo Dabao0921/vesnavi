@@ -1,0 +1,9 @@
+# iOS reconnect correction
+
+A private build 11 vehicle trace establishes a submitted 0F key exchange, 4F acceptance, active 45 dashboard status and subsequent inactive 45 notifications before link loss. The iOS disconnect delegate tested isReady, incorrectly classifying this authenticated shutdown as authentication failure and suppressing automatic reconnection. It now checks isAuthenticated. Navigation still stops when dashboard status becomes inactive; a new connection still requires authentication.
+
+The build 19 failure trace has a different client identity with no key. This is a separate unresolved issue: both traces lack the CoreBluetooth peripheral identifier and the intervening storage history. They do not prove whether app data was replaced, pairing forgotten, or another peripheral record selected. Loading now logs record/key presence and aggregate record counts, never automatically borrows another vehicle's credentials, and preserves undecodable records rather than creating a replacement identity.
+
+The official iOS application's successful BLE traffic and executable have not been obtained. Public owner manuals describe pairing procedures but do not specify the application handshake. No Android implementation was used for this revision, and its workflow builds/tests iOS/Swift only. No speculative commands, accepted-status bypass, key cloning or vehicle firmware changes were introduced.
+
+Regression replay uses the observed ordering with synthetic identity/key. It proves shutdown preserves authentication and credential serialization and the following session requires a fresh proof. It cannot prove independent reconnect on the rider's vehicle or recovery of a missing/obsolete key. This package is a bounded software correction, not evidence that the entire reported failure is solved.

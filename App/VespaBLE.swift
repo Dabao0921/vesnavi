@@ -1039,10 +1039,13 @@ extension VespaBLE: CBCentralManagerDelegate {
         MainActor.assumeIsolated {
             guard peripheral == self.peripheral else { return }
             pmp3BLEConnected = false
-            if linkProtocol == .pmp3, session?.isReady != true, !userDisconnected {
+            if linkProtocol == .pmp3, session?.isAuthenticated != true, !userDisconnected {
                 pmp3Failed = true
-                if pmp3Failure == nil { pmp3Failure = "Disconnected before authenticated readiness: \(msg)" }
-                append("PMP3 disconnected before authenticated readiness; automatic retry suspended")
+                if pmp3Failure == nil { pmp3Failure = "Disconnected before authentication: \(msg)" }
+                append("PMP3 disconnected before authentication; automatic retry suspended")
+            }
+            if linkProtocol == .pmp3, session?.isAuthenticated == true, !pmp3Failed {
+                append("PMP3 authenticated session ended; dashboard readiness may be off; saved pairing retained and normal reconnect allowed")
             }
             resetCentralLink()
             if pmp3Failed { pmp3Phase = .failed }
@@ -1168,7 +1171,18 @@ extension VespaBLE: CBPeripheralDelegate {
                 return
             }
             guard characteristic.uuid == CBUUID(string: PMP3.notifyCharacteristicUUID) else { return }
-            let stored = UserDefaults.standard.data(forKey: Keys.pairing(id)).flatMap { try? JSONDecoder().decode(PMP3Pairing.self, from: $0) }
+            let storedData = UserDefaults.standard.data(forKey: Keys.pairing(id))
+            let stored = storedData.flatMap { try? JSONDecoder().decode(PMP3Pairing.self, from: $0) }
+            // Never replace an unreadable saved identity with a new random client.
+            if storedData != nil && stored == nil {
+                failPMP3("Saved pairing could not be decoded; record retained, no replacement identity generated")
+                return
+            }
+            let savedRecords = UserDefaults.standard.dictionaryRepresentation().filter { $0.key.hasPrefix("vespaPairing.") }
+            let keyedRecords = savedRecords.values.compactMap { $0 as? Data }
+                .compactMap { try? JSONDecoder().decode(PMP3Pairing.self, from: $0) }
+                .filter { $0.key?.count == 8 }.count
+            append("PMP3 pairing load: recordPresent=\(stored != nil) keyPresent=\(stored?.key?.count == 8) savedRecords=\(savedRecords.count) keyedRecords=\(keyedRecords); no cross-device credential fallback")
             pairing = stored
             if let stored { logSecrets.insert(stored.deviceID) }
             if let key = stored?.key { logSecrets.insert(key) }
