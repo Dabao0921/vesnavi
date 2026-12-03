@@ -135,6 +135,39 @@ final class PMP3PairingRegressionTests: XCTestCase {
         }
     }
 
+    func testRecordedZeroStatusBeforePairingWriteCallbackDoesNotEndHandshake() throws {
+        let s = session()
+        _ = s.start()
+        _ = submitted(s, [0, 0, 0, 0x0E])
+        let credential = try XCTUnwrap(submitted(s, [0, 0, 0, 0x0F]).writes.first)
+        let status: [UInt8] = [0, 1] + Array(repeating: 0, count: 17)
+        let out = s.handle(status, unacknowledgedWrite: credential)
+        XCTAssertEqual(out.events, [.authStatus(status)])
+        XCTAssertTrue(out.writes.isEmpty)
+        XCTAssertEqual(s.phase, .authenticating)
+        _ = s.handle(on)
+        XCTAssertFalse(s.canSendNavigation)
+        // Synthetic continuation: the recorded client had already disconnected.
+        _ = s.handle([0, 0, 0, 0x4F])
+        XCTAssertTrue(s.canSendNavigation)
+    }
+
+    func testZeroStatusStillFailsAfterWriteCallbackAndPendingExchangeCanExpire() throws {
+        let status: [UInt8] = [0, 1] + Array(repeating: 0, count: 17)
+        let s = session()
+        _ = s.start()
+        let credential = try XCTUnwrap(submitted(s, [0, 0, 0, 0x0F]).writes.first)
+        _ = s.handle(status, unacknowledgedWrite: credential)
+        XCTAssertNotNil(s.authenticationTimedOut("expired"))
+        _ = s.handle([0, 0, 0, 0x4F])
+        XCTAssertFalse(s.isAuthenticated)
+
+        _ = s.start()
+        _ = submitted(s, [0, 0, 0, 0x0F])
+        _ = s.handle(status)
+        XCTAssertEqual(s.phase, .failed)
+    }
+
     func testReportedReadyWithoutKeyCannotSendNavigation() {
         // Latest export: key=nil, Ready, repeated C6, no handshake.
         // Status input below is synthetic coverage; it does not prove the vehicle ignored C6.

@@ -1264,7 +1264,7 @@ extension VespaBLE: CBPeripheralDelegate {
             if uuid == CBUUID(string: Cobo.notifyCharacteristicUUID), let keyFetch {
                 handle(keyFetch.handle(bytes))
             } else if uuid == CBUUID(string: PMP3.notifyCharacteristicUUID), let session {
-                apply(session.handle(bytes))
+                apply(session.handle(bytes, unacknowledgedWrite: writeInFlight ? inFlightBytes : nil))
             }
         }
     }

@@ -115,7 +115,7 @@ public final class PMP3Session {
         return out
     }
 
-    public func handle(_ b: [UInt8]) -> Output {
+    public func handle(_ b: [UInt8], unacknowledgedWrite: [UInt8]? = nil) -> Output {
         guard phase != .idle, phase != .failed else { return Output() }
         var out = Output()
         func has(_ prefix: [UInt8]) -> Bool { b.starts(with: prefix) }
@@ -161,6 +161,12 @@ public final class PMP3Session {
             // our own key exchange, retain it as unconfirmed status, not acceptance.
             out.events.append(.authStatus(b))
             if b.dropFirst(2).allSatisfy({ $0 == 0 }), authenticationWriteSubmitted {
+                // In the December 3 trace this 19-byte status arrived before the
+                // credential's GATT callback. Its association with that write is unknown.
+                if phase == .authenticating, b.count == 19,
+                   let unacknowledgedWrite, unacknowledgedWrite == authenticationWrite {
+                    return out
+                }
                 var rejected = fail("Authentication rejected (all-zero 0001 result)")
                 rejected.events.insert(.authStatus(b), at: 0)
                 return rejected
