@@ -73,6 +73,50 @@ final class PMP3PairingRegressionTests: XCTestCase {
         XCTAssertFalse(incomplete.canSendNavigation)
     }
 
+    func testRecordedPeerLossDuringFirstReturnSchedulesOneMoreConnection() {
+        let id = UUID()
+        var reconnect = PMP3RideReconnect.idle
+        let ride = paired()
+        _ = ride.handle([0x45, 7, 0x8E, 0, 0])
+        XCTAssertTrue(reconnect.shouldReconnect(id, session: ride, peerLost: true))
+
+        // 20:17:50: same ID, name request, two zero statuses, then peer disconnect.
+        let returning = session(ride.pairing)
+        XCTAssertEqual(returning.start().writes, [ride.pairing.deviceID])
+        let nameRequest: [UInt8] = [0, 0, 0, 0x0E] + Array(repeating: 0, count: 12)
+        let zeroStatus: [UInt8] = [0, 1] + Array(repeating: 0, count: 17)
+        _ = submitted(returning, nameRequest)
+        for _ in 0..<2 { XCTAssertTrue(returning.handle(zeroStatus).writes.isEmpty) }
+        XCTAssertFalse(returning.canSendNavigation)
+        XCTAssertTrue(reconnect.shouldReconnect(id, session: returning, peerLost: true))
+        XCTAssertEqual(reconnect, .waitingForReturn(id))
+        XCTAssertFalse(reconnect.shouldReconnect(id, session: returning, peerLost: true))
+        XCTAssertEqual(reconnect, .idle)
+    }
+
+    func testFirstReturnOnlyCoversSamePeerAndLossBeforeAnyCredential() {
+        let id = UUID()
+        let keyed = session(PMP3Pairing(deviceID: self.id, key: key))
+        _ = keyed.start()
+        var disabled = PMP3RideReconnect.idle
+        XCTAssertFalse(disabled.shouldReconnect(id, session: keyed, peerLost: true))
+        var otherScooter = PMP3RideReconnect.afterRide(id)
+        XCTAssertFalse(otherScooter.shouldReconnect(UUID(), session: keyed, peerLost: true))
+        var otherFailure = PMP3RideReconnect.afterRide(id)
+        XCTAssertFalse(otherFailure.shouldReconnect(id, session: keyed, peerLost: false))
+        let newPair = session()
+        _ = newPair.start()
+        var noKey = PMP3RideReconnect.afterRide(id)
+        XCTAssertFalse(noKey.shouldReconnect(id, session: newPair, peerLost: true))
+        _ = submitted(keyed, [0, 0, 1, 2, 3, 4])
+        _ = submitted(keyed, [0, 0, 0, 0x0E])
+        var afterProof = PMP3RideReconnect.afterRide(id)
+        XCTAssertFalse(afterProof.shouldReconnect(id, session: keyed, peerLost: true))
+        _ = keyed.authenticationTimedOut("expired")
+        var expired = PMP3RideReconnect.afterRide(id)
+        XCTAssertFalse(expired.shouldReconnect(id, session: keyed, peerLost: true))
+    }
+
     func testRecordedPreExchangeStatusForTwoIdentities() {
         // Actual frame lengths, synthetic IDs. No proof/key was submitted.
         for millis in [UInt64(1), UInt64(2)] {

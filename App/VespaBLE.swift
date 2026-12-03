@@ -85,6 +85,10 @@ final class VespaBLE: NSObject, DashboardSink {
     var autoReconnect: Bool {
         get { autoReconnectValue }
         set {
+            if !newValue, let id = peripheral?.identifier, rideReconnect.tracks(id) {
+                if state == .connecting { disconnect() }
+                rideReconnect = .idle
+            }
             autoReconnectValue = newValue
             UserDefaults.standard.set(newValue, forKey: Keys.autoReconnect)
         }
@@ -155,6 +159,7 @@ final class VespaBLE: NSObject, DashboardSink {
     @ObservationIgnored private var restoredPeripheral: CBPeripheral?
     @ObservationIgnored private var deviceInfoReads: [CBCharacteristic] = []
     private static let deviceInfoIDs = ["2A29", "2A24", "2A26", "2A27", "2A28"]
+    @ObservationIgnored private var rideReconnect = PMP3RideReconnect.idle
     @ObservationIgnored private var pmp3Failed = false
     @ObservationIgnored private var handshakeDeadline: Task<Void, Never>?
     @ObservationIgnored private var writeDeadline: Task<Void, Never>?
@@ -288,6 +293,7 @@ final class VespaBLE: NSObject, DashboardSink {
             return
         }
         userDisconnected = false
+        rideReconnect = .idle
         pmp3Failed = false
         endServerLink(reconnect: false)
         peripheral = p
@@ -298,6 +304,7 @@ final class VespaBLE: NSObject, DashboardSink {
     }
 
     func disconnect() {
+        rideReconnect = .idle
         userDisconnected = true
         autoConnectOnDiscovery = false
         keyRetry?.cancel()
@@ -489,6 +496,7 @@ final class VespaBLE: NSObject, DashboardSink {
 
     private func failPMP3(_ reason: String) {
         guard linkProtocol == .pmp3, !pmp3Failed else { return }
+        rideReconnect = .idle
         _ = session?.abort(reason)
         pmp3Failed = true
         autoConnectOnDiscovery = false
@@ -524,6 +532,7 @@ final class VespaBLE: NSObject, DashboardSink {
         case .failed(let reason):
             failPMP3(reason)
         case .authenticated:
+            rideReconnect = .idle
             state = .waitingForDashboard
             handshakeDeadline?.cancel()
             handshakeDeadline = nil
@@ -1052,6 +1061,13 @@ extension VespaBLE: CBCentralManagerDelegate {
             pmp3BLEConnected = false
             append(L("Kết nối thất bại: \(msg)", "Connection failed: \(msg)", "连接失败：\(msg)"))
             state = .idle
+            if rideReconnect.tracks(peripheral.identifier) {
+                rideReconnect = .idle
+                pmp3Failed = true
+                pmp3Phase = .failed
+                pmp3Failure = msg
+                return
+            }
             reconnectIfRemembered()
         }
     }
@@ -1061,13 +1077,20 @@ extension VespaBLE: CBCentralManagerDelegate {
         MainActor.assumeIsolated {
             guard peripheral == self.peripheral else { return }
             pmp3BLEConnected = false
-            if linkProtocol == .pmp3, session?.isAuthenticated != true, !userDisconnected {
-                pmp3Failed = true
-                if pmp3Failure == nil { pmp3Failure = L("Ngắt trước xác thực: \(msg)", "Disconnected before authentication: \(msg)", "认证完成前连接已断开：\(msg)") }
-                append("PMP3 disconnected before authentication; automatic retry suspended")
-            }
-            if linkProtocol == .pmp3, session?.isAuthenticated == true, !pmp3Failed {
-                append("PMP3 authenticated session ended; dashboard readiness may be off; saved pairing retained and normal reconnect allowed")
+            if !userDisconnected, !pmp3Failed,
+               linkProtocol == .pmp3 || rideReconnect.tracks(peripheral.identifier) {
+                let cause = error as NSError?
+                let peerLost = cause?.domain == CBErrorDomain && cause?.code == CBError.peripheralDisconnected.rawValue
+                if autoReconnect, rideReconnect.shouldReconnect(peripheral.identifier, session: session, peerLost: peerLost) {
+                    append(session?.isAuthenticated == true
+                           ? "PMP3 authenticated link ended; scheduling reconnect"
+                           : "PMP3 peer disconnected before proof on return link; scheduling one pending reconnect")
+                } else if session?.isAuthenticated != true {
+                    rideReconnect = .idle
+                    pmp3Failed = true
+                    pmp3Failure = L("Ngắt trước xác thực: \(msg)", "Disconnected before authentication: \(msg)", "认证完成前连接已断开：\(msg)")
+                    append("PMP3 disconnected before authentication; automatic retry suspended")
+                }
             }
             resetCentralLink()
             if pmp3Failed { pmp3Phase = .failed }
@@ -1105,6 +1128,7 @@ extension VespaBLE: CBPeripheralDelegate {
                 pmp3BLEConnected = true
             } else if services.contains(where: { $0.uuid == CBUUID(string: Cobo.serviceUUID) }) {
                 linkProtocol = .cobo
+                rideReconnect = .idle
                 if !coboServiceAdded { append(L("⚠️ Dịch vụ máy chủ Cobo trên iPhone chưa sẵn sàng", "⚠️ Cobo GATT service on the iPhone not ready", "iPhone 上的 Cobo GATT 服务尚未就绪")) }
             } else {
                 linkProtocol = nil

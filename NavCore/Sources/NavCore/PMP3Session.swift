@@ -12,6 +12,31 @@ public struct PMP3Pairing: Codable, Equatable, Sendable {
     }
 }
 
+/// The December 3 ride trace reconnects briefly to the same peripheral while it
+/// is powering down. Keep one pending return connection after that early loss.
+public enum PMP3RideReconnect: Equatable {
+    case idle, afterRide(UUID), waitingForReturn(UUID)
+
+    public func tracks(_ id: UUID) -> Bool {
+        self == .afterRide(id) || self == .waitingForReturn(id)
+    }
+
+    public mutating func shouldReconnect(_ id: UUID, session: PMP3Session?, peerLost: Bool) -> Bool {
+        if session?.isAuthenticated == true {
+            self = .afterRide(id)
+            return true
+        }
+        if self == .afterRide(id), peerLost, let session,
+           session.phase == .identifying || session.phase == .awaitingPairing,
+           !session.hasSubmittedCredential, session.pairing.key?.count == 8 {
+            self = .waitingForReturn(id)
+            return true
+        }
+        self = .idle
+        return false
+    }
+}
+
 /// PMP3 handshake state machine, transport-free: feed it notifications from the
 /// scooter, write back whatever it returns. Message order and replies mirror the
 /// reference client (see docs/pmp3-protocol.md).
@@ -54,6 +79,7 @@ public final class PMP3Session {
     private var firmware = ""
     private var pendingPairingEvent: Bool
     private var authenticationWrite: [UInt8]?
+    fileprivate private(set) var hasSubmittedCredential = false
     private var authenticationWriteSubmitted = false
 
     public init(pairing: PMP3Pairing?,
@@ -74,6 +100,7 @@ public final class PMP3Session {
         hasFirmwareInfo = false
         authenticationWrite = nil
         authenticationWriteSubmitted = false
+        hasSubmittedCredential = false
         phase = .identifying
         variant = 0
         firmware = ""
@@ -193,6 +220,7 @@ public final class PMP3Session {
     /// Merely generating or queueing a proof must not authorize a response.
     public func markWriteSubmitted(_ bytes: [UInt8]) {
         guard phase == .authenticating, bytes == authenticationWrite else { return }
+        hasSubmittedCredential = true
         authenticationWriteSubmitted = true
     }
 
