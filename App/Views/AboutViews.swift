@@ -13,23 +13,23 @@ struct SafetyNoticeView: View {
                 Image(systemName: "exclamationmark.shield.fill")
                     .font(.system(size: 44))
                     .foregroundStyle(Theme.accent)
-                Text(L("Trước khi lên xe", "Before you ride"))
+                Text(L("Trước khi lên xe", "Before you ride", "骑行前须知"))
                     .font(.largeTitle.weight(.bold))
                 point("hand.raised.fill",
                       L("Đặt điểm đến trước khi chạy. Không thao tác điện thoại khi đang lái — luôn chú ý đường và tuân thủ luật giao thông.",
-                        "Set your destination before riding. Don't handle the phone while riding — watch the road and follow traffic law."))
+                        "Set your destination before riding. Don't handle the phone while riding — watch the road and follow traffic law.", "请在出发前设置目的地。骑行时请留意路况、遵守交通规则，停车后再操作手机。"))
                 point("signpost.right.fill",
                       L("Chỉ đường và giới hạn tốc độ chỉ để tham khảo, có thể sai hoặc thiếu. Biển báo thực tế luôn được ưu tiên.",
-                        "Directions and speed limits are for reference only and can be wrong or missing. Road signs always take priority."))
+                        "Directions and speed limits are for reference only and can be wrong or missing. Road signs always take priority.", "导航和限速提示可能缺失或有误，请以现场交通标志为准。"))
                 point("person.fill.questionmark",
                       L("VesNavi là dự án cá nhân, không liên kết với Piaggio / Vespa. Bạn tự chịu trách nhiệm khi sử dụng.",
-                        "VesNavi is an unofficial hobby project, not affiliated with Piaggio / Vespa. Use it at your own risk."))
+                        "VesNavi is an unofficial hobby project, not affiliated with Piaggio / Vespa. Use it at your own risk.", "VesNavi 是独立开发的个人项目，与 Piaggio 或 Vespa 无隶属关系。请自行判断使用风险。"))
             }
             .padding(24)
         }
         .safeAreaInset(edge: .bottom) {
             Button(action: onAccept) {
-                Text(L("Tôi đã hiểu", "I understand"))
+                Text(L("Tôi đã hiểu", "I understand", "我知道了"))
                     .font(.headline)
                     .frame(maxWidth: .infinity)
             }
@@ -67,25 +67,25 @@ struct AboutSection: View {
                 }
             }
             Button { showSafety = true } label: {
-                Label(L("Lưu ý an toàn", "Safety notice"), systemImage: "exclamationmark.shield")
+                Label(L("Lưu ý an toàn", "Safety notice", "安全提示"), systemImage: "exclamationmark.shield")
             }
             .sheet(isPresented: $showSafety) {
                 SafetyNoticeView { showSafety = false }
             }
             Button { showSupport = true } label: {
-                Label(L("Ủng hộ tác giả", "Support the author"), systemImage: "cup.and.saucer")
+                Label(L("Ủng hộ tác giả", "Support the author", "支持作者"), systemImage: "cup.and.saucer")
             }
             .sheet(isPresented: $showSupport) { SupportView() }
             Button { showReport = true } label: {
-                Label(L("Báo lỗi lên GitHub", "Report a bug on GitHub"), systemImage: "ladybug")
+                Label(L("Báo lỗi lên GitHub", "Report a bug on GitHub", "在 GitHub 上反馈问题"), systemImage: "ladybug")
             }
             .sheet(isPresented: $showReport) { BugReportView() }
-            LabeledContent(L("Phiên bản", "Version"), value: version)
+            LabeledContent(L("Phiên bản", "Version", "版本"), value: version)
         } header: {
-            Text(L("Thông tin", "About"))
+            Text(L("Thông tin", "About", "关于"))
         } footer: {
             Text(L("Tuyến đường (OSRM, GraphHopper) và giới hạn tốc độ (Overpass) dùng dữ liệu OpenStreetMap theo giấy phép ODbL. Bản đồ và tìm kiếm: Apple Maps. VesNavi là dự án cá nhân, không liên kết với Piaggio / Vespa.",
-                   "Routes (OSRM, GraphHopper) and speed limits (Overpass) use OpenStreetMap data under the ODbL. Map and search: Apple Maps. VesNavi is an unofficial hobby project, not affiliated with Piaggio / Vespa."))
+                   "Routes (OSRM, GraphHopper) and speed limits (Overpass) use OpenStreetMap data under the ODbL. Map and search: Apple Maps. VesNavi is an unofficial hobby project, not affiliated with Piaggio / Vespa.", "OSRM、GraphHopper 路线和 Overpass 限速使用按 ODbL 许可提供的 OpenStreetMap 数据。苹果地图提供地图和搜索。VesNavi 是独立项目，与 Piaggio 或 Vespa 无隶属关系。"))
         }
     }
 }

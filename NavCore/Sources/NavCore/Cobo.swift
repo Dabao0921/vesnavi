@@ -180,8 +180,8 @@ public enum Cobo {
     /// Idle text line with engine data, e.g. "NUOC 85C  AQ 13.8V" / "COOL 85C  BAT 13.8V" (≤ 20 ASCII chars).
     public static func infoText(_ t: ScooterTelemetry, language: Language = .vi) -> String? {
         var parts: [String] = []
-        if let c = t.coolantC, t.engineRunning { parts.append("\(language.pick("NUOC", "COOL")) \(c)C") }
-        if let v = t.batteryVolts { parts.append(String(format: "\(language.pick("AQ", "BAT")) %.1fV", v)) }
+        if let c = t.coolantC, t.engineRunning { parts.append("\(language.pick("NUOC", "COOL", "COOL")) \(c)C") }
+        if let v = t.batteryVolts { parts.append(String(format: "\(language.pick("AQ", "BAT", "BAT")) %.1fV", v)) }
         if !t.engineRunning, let a = t.ambientC { parts.append("\(a)C") }
         return parts.isEmpty ? nil : parts.joined(separator: "  ")
     }
@@ -196,11 +196,11 @@ public enum Cobo {
     public static func dashPayload(for state: NavigationState, language: Language = .vi) -> [UInt8] {
         if state.isOffRoute {
             return dashPayload(icon: PMP3.Icon.recalculating, distanceToTurn: 0, distanceToDestination: 0,
-                               minutesToDestination: 0, text: language.pick("Dang tim duong", "Rerouting"))
+                               minutesToDestination: 0, text: language.pick("Dang tim duong", "Rerouting", "重新规划"))
         }
         if state.hasArrived {
             return dashPayload(icon: PMP3.Icon.arrive, distanceToTurn: 1, distanceToDestination: 1,
-                               minutesToDestination: 1, text: language.pick("Den noi", "Arrived"))
+                               minutesToDestination: 1, text: language.pick("Den noi", "Arrived", "已到达"))
         }
         return dashPayload(icon: PMP3.icon(for: state),
                            distanceToTurn: max(1, Int(state.distanceToManeuver.rounded())),

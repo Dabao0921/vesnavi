@@ -61,13 +61,13 @@ final class AppModel {
     private(set) var locationWarning: String?
 
     private var appleRouteNote: String {
-        L("Apple Maps · Tránh cao tốc và phí", "Apple Maps · Avoid highways and tolls")
+        L("Apple Maps · Tránh cao tốc và phí", "Apple Maps · Avoid highways and tolls", "苹果地图 · 避开高速和收费道路")
     }
 
     private var gpsError: NSError {
         NSError(domain: "VesNavi.Location", code: 1, userInfo: [NSLocalizedDescriptionKey:
             L("Chưa có vị trí GPS mới đủ chính xác. Chờ ngoài trời rồi thử lại.",
-              "No recent, accurate GPS fix. Wait outdoors and try again.")])
+              "No recent, accurate GPS fix. Wait outdoors and try again.", "暂未获得准确的当前位置，请到室外稍候重试。")])
     }
 
     init() {
@@ -128,7 +128,7 @@ final class AppModel {
             guard revision == routeRevision, !Task.isCancelled else { return }
             try await amap.plan(to: place, from: here)
             guard revision == routeRevision, !Task.isCancelled else { return }
-            routeNote = L("AMap · Tránh cao tốc và phí", "Amap · Avoid highways and tolls")
+            routeNote = L("AMap · Tránh cao tốc và phí", "Amap · Avoid highways and tolls", "高德地图 · 避开高速和收费道路")
             phase = .preview
         } catch {
             guard revision == routeRevision, !Task.isCancelled else { return }
@@ -170,7 +170,7 @@ final class AppModel {
             let item = try await search.resolve(completion)
             await planRoute(to: item)
         } catch {
-            errorMessage = L("Không tìm thấy địa điểm: \(error.localizedDescription)", "Place not found: \(error.localizedDescription)")
+            errorMessage = L("Không tìm thấy địa điểm: \(error.localizedDescription)", "Place not found: \(error.localizedDescription)", "找不到地点：\(error.localizedDescription)")
         }
     }
 
@@ -274,7 +274,7 @@ final class AppModel {
     func setParkingHere() {
         guard location.isAuthorized else {
             errorMessage = L("Cần quyền vị trí cho VesNavi (Cài đặt iPhone → VesNavi → Vị trí).",
-                             "VesNavi needs location access (iPhone Settings → VesNavi → Location).")
+                             "VesNavi needs location access (iPhone Settings → VesNavi → Location).", "请在 iPhone 设置 → VesNavi → 定位中允许访问位置。")
             return
         }
         location.requestPreciseFix(timeout: 15) { [weak self] fix in
@@ -283,7 +283,7 @@ final class AppModel {
                 self.places.setParking(fix.coordinate, accuracy: fix.horizontalAccuracy)
             } else {
                 self.errorMessage = L("Không lấy được vị trí GPS, thử lại ở chỗ thoáng hơn.",
-                                      "Couldn't get a GPS fix, try again somewhere more open.")
+                                      "Couldn't get a GPS fix, try again somewhere more open.", "定位失败，请在更开阔的地方重试。")
             }
         }
     }
@@ -318,7 +318,7 @@ final class AppModel {
         guard UserDefaults.standard.double(forKey: SettingsKey.maintenancePopupDay) != today,
               let item = maintenance.dueItems.first else { return }
         UserDefaults.standard.set(today, forKey: SettingsKey.maintenancePopupDay)
-        vespa.showPopup(L("Bao duong", "Service due"), item.popupText(appLanguage))
+        vespa.showPopup(L("Bao duong", "Service due", "保养到期"), item.popupText(appLanguage))
     }
 
     // MARK: - Navigation
@@ -367,7 +367,7 @@ final class AppModel {
         throttle.reset()
         speedLimits.reset()
         vespa.note(L("Bắt đầu dẫn đường\(simulate ? " (mô phỏng)" : "") — nguồn giới hạn tốc độ: \(speedLimits.source.rawValue)",
-                     "Navigation started\(simulate ? " (simulated)" : "") — speed limit source: \(speedLimits.source.rawValue)"))
+                     "Navigation started\(simulate ? " (simulated)" : "") — speed limit source: \(speedLimits.source.rawValue)", "导航已开始\(simulate ? " (simulated)" : "")，限速来源：\(speedLimits.source.rawValue)"))
         isSimulating = simulate
         phase = .navigating
         // Off by default: the arrows are on the scooter TFT, the phone can stay in a pocket.
@@ -415,7 +415,7 @@ final class AppModel {
         guard phase == .navigating, !isSimulating else { return }
         let usable = LocationService.isUsableForNavigation(loc)
         logGPS(loc, accepted: usable)
-        locationWarning = usable ? nil : L("GPS chưa chính xác — đang chờ vị trí mới.", "GPS is inaccurate — waiting for a new fix.")
+        locationWarning = usable ? nil : L("GPS chưa chính xác — đang chờ vị trí mới.", "GPS is inaccurate — waiting for a new fix.", "当前位置精度不足，正在等待新的定位。")
         guard usable else { return }
         process(Coordinate(loc.coordinate), accuracy: loc.horizontalAccuracy)
     }
@@ -484,7 +484,7 @@ final class AppModel {
             } catch {
                 guard revision == self.routeRevision, self.phase == .navigating, !Task.isCancelled else { return }
                 let msg = Self.message(for: error)
-                self.routeNote = L("Tìm lại đường thất bại: \(msg)", "Rerouting failed: \(msg)")
+                self.routeNote = L("Tìm lại đường thất bại: \(msg)", "Rerouting failed: \(msg)", "重新规划失败：\(msg)")
             }
         }
     }
@@ -519,9 +519,9 @@ extension AppModel {
         let defaults = UserDefaults.standard
         defaults.set(45.0, forKey: SettingsKey.simulationSpeedKmh)
         vespa.idleDisplay = .text
-        places.setHome(SavedPlace(name: L("Nhà", "Home"), subtitle: "Chợ Bến Thành, Quận 1",
+        places.setHome(SavedPlace(name: L("Nhà", "Home", "家"), subtitle: "Chợ Bến Thành, Quận 1",
                                   coordinate: CLLocationCoordinate2D(latitude: 10.77246, longitude: 106.69805)))
-        places.setWork(SavedPlace(name: L("Công ty", "Work"), subtitle: "Bitexco, Quận 1",
+        places.setWork(SavedPlace(name: L("Công ty", "Work", "公司"), subtitle: "Bitexco, Quận 1",
                                   coordinate: CLLocationCoordinate2D(latitude: 10.77165, longitude: 106.70441)))
         places.setParking(CLLocationCoordinate2D(latitude: 10.78010, longitude: 106.69960),
                           at: Date().addingTimeInterval(-25 * 60), accuracy: 6)

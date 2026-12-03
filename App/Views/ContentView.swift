@@ -26,7 +26,7 @@ struct ContentView: View {
                     .stroke(Theme.accent, style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
             }
             if let dest = model.destination {
-                Marker(dest.name ?? L("Điểm đến", "Destination"), systemImage: "flag.checkered", coordinate: model.mapDisplayCoordinate(dest.placemark.coordinate))
+                Marker(dest.name ?? L("Điểm đến", "Destination", "目的地"), systemImage: "flag.checkered", coordinate: model.mapDisplayCoordinate(dest.placemark.coordinate))
                     .tint(Theme.accent)
             }
             if let spot = model.places.parking, model.phase != .navigating {
@@ -35,7 +35,7 @@ struct ContentView: View {
                     MapCircle(center: model.mapDisplayCoordinate(spot.coordinate), radius: accuracy)
                         .foregroundStyle(.blue.opacity(0.15))
                 }
-                Annotation(L("Xe đỗ", "Parked"), coordinate: model.mapDisplayCoordinate(spot.coordinate)) {
+                Annotation(L("Xe đỗ", "Parked", "停车位置"), coordinate: model.mapDisplayCoordinate(spot.coordinate)) {
                     Text("P")
                         .font(.system(size: 15, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
@@ -81,7 +81,7 @@ struct ContentView: View {
         .sheet(isPresented: safetyNoticeBinding) {
             SafetyNoticeView { safetyNoticeAccepted = true }
         }
-        .alert(L("Có lỗi", "Error"), isPresented: errorBinding) {
+        .alert(L("Có lỗi", "Error", "错误"), isPresented: errorBinding) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.errorMessage ?? "")
@@ -163,7 +163,7 @@ private struct BottomPanel: View {
                     Image(systemName: "magnifyingglass")
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(Theme.accent)
-                    Text(L("Đi đâu?", "Where to?"))
+                    Text(L("Đi đâu?", "Where to?", "想去哪里？"))
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(.primary)
                     Spacer()
@@ -183,7 +183,7 @@ private struct BottomPanel: View {
                     .buttonStyle(.plain)
             } else if model.vespa.state == .idle {
                 Button { model.vespa.quickConnect() } label: {
-                    Label(L("Kết nối xe", "Connect scooter"), systemImage: "antenna.radiowaves.left.and.right")
+                    Label(L("Kết nối xe", "Connect scooter", "连接车辆"), systemImage: "antenna.radiowaves.left.and.right")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
@@ -197,9 +197,9 @@ private struct BottomPanel: View {
     private var routing: some View {
         HStack(spacing: 12) {
             ProgressView()
-            Text(L("Đang tìm đường…", "Finding a route…")).font(.headline)
+            Text(L("Đang tìm đường…", "Finding a route…", "正在规划路线…")).font(.headline)
             Spacer()
-            Button(L("Huỷ", "Cancel")) { model.stopNavigation() }
+            Button(L("Huỷ", "Cancel", "取消")) { model.stopNavigation() }
         }
         .card()
     }
@@ -208,11 +208,11 @@ private struct BottomPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(model.destination?.name ?? L("Điểm đến", "Destination"))
+                    Text(model.destination?.name ?? L("Điểm đến", "Destination", "目的地"))
                         .font(.title2.weight(.bold))
                         .lineLimit(2)
                     if let route = model.route {
-                        Text("\(DurationFormatter.text(route.duration)) · \(DistanceFormatter.text(route.distance, language: appLanguage)) · \(L("đến lúc", "arrive")) \(arrival(after: route.duration))")
+                        Text("\(DurationFormatter.text(route.duration)) · \(DistanceFormatter.text(route.distance, language: appLanguage)) · \(L("đến lúc", "arrive", "到达")) \(arrival(after: route.duration))")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -235,18 +235,18 @@ private struct BottomPanel: View {
             }
             if model.route?.provider != "Apple Maps", let osmCopyrightURL {
                 // ODbL: the route line is OpenStreetMap data (OSRM / GraphHopper).
-                Link(L("Tuyến đường: © OpenStreetMap contributors", "Route: © OpenStreetMap contributors"),
+                Link(L("Tuyến đường: © OpenStreetMap contributors", "Route: © OpenStreetMap contributors", "路线数据：© OpenStreetMap 贡献者"),
                      destination: osmCopyrightURL)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
             Button { model.startNavigation(simulate: false) } label: {
-                Text(L("Bắt đầu", "Start")).font(.headline).frame(maxWidth: .infinity)
+                Text(L("Bắt đầu", "Start", "开始")).font(.headline).frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             Button { model.startNavigation(simulate: true) } label: {
-                Label(L("Chạy thử (mô phỏng)", "Test run (simulation)"), systemImage: "play.circle").frame(maxWidth: .infinity)
+                Label(L("Chạy thử (mô phỏng)", "Test run (simulation)", "模拟导航"), systemImage: "play.circle").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderless)
             .accessibilityIdentifier("simulateButton")
@@ -265,7 +265,7 @@ private struct BottomPanel: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     if model.isSimulating {
-                        Text(L("Đang mô phỏng", "Simulating")).font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                        Text(L("Đang mô phỏng", "Simulating", "模拟中")).font(.caption.weight(.semibold)).foregroundStyle(.orange)
                     }
                 }
             }
@@ -273,7 +273,7 @@ private struct BottomPanel: View {
             if let t = model.vespa.telemetry, let rpm = t.rpm, t.engineRunning {
                 VStack(spacing: 0) {
                     Text("\(rpm)").font(.headline).monospacedDigit()
-                    Text(L("vòng/ph", "rpm")).font(.caption2).foregroundStyle(.secondary)
+                    Text(L("vòng/ph", "rpm", "转/分")).font(.caption2).foregroundStyle(.secondary)
                 }
             }
             Button(role: .destructive) { model.stopNavigation() } label: {
@@ -284,7 +284,7 @@ private struct BottomPanel: View {
                     .background(.red, in: Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(L("Dừng dẫn đường", "Stop navigation"))
+            .accessibilityLabel(L("Dừng dẫn đường", "Stop navigation", "结束导航"))
         }
         .card()
     }
@@ -301,12 +301,12 @@ struct TelemetryStrip: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            item("thermometer.medium", telemetry.coolantC.map { "\($0)°" } ?? "–", L("Nước mát", "Coolant"))
+            item("thermometer.medium", telemetry.coolantC.map { "\($0)°" } ?? "–", L("Nước mát", "Coolant", "冷却液"))
             Divider().frame(height: 32)
-            item("minus.plus.batteryblock", telemetry.batteryVolts.map { String(format: "%.1f V", $0) } ?? "–", L("Ắc quy", "Battery"))
+            item("minus.plus.batteryblock", telemetry.batteryVolts.map { String(format: "%.1f V", $0) } ?? "–", L("Ắc quy", "Battery", "电池"))
             Divider().frame(height: 32)
             if let rangeKm {
-                item("fuelpump", "\(Int(rangeKm.rounded())) km", L("Còn đi được", "Range"))
+                item("fuelpump", "\(Int(rangeKm.rounded())) km", L("Còn đi được", "Range", "续航"))
             } else {
                 item("road.lanes", telemetry.odometerKm.map { "\($0.formatted()) km" } ?? "–", "ODO")
             }

@@ -35,16 +35,16 @@ struct SearchView: View {
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: L("Địa chỉ, quán, địa điểm…", "Address, shop, place…"))
+                        prompt: L("Địa chỉ, quán, địa điểm…", "Address, shop, place…", "地址、店名或地点…"))
             .onChange(of: query) { _, q in
                 model.search.update(query: q, near: model.location.lastLocation?.coordinate)
             }
-            .navigationTitle(L("Đi đâu?", "Where to?"))
+            .navigationTitle(L("Đi đâu?", "Where to?", "想去哪里？"))
             .navigationBarTitleDisplayMode(.inline)
             .listStyle(.insetGrouped)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L("Đóng", "Close")) { dismiss() }
+                    Button(L("Đóng", "Close", "关闭")) { dismiss() }
                 }
             }
         }

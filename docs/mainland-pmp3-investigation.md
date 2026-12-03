@@ -81,3 +81,26 @@ Own interoperability findings:
 - The main candidate schedules its ID write after 300ms and its name reply after 100ms. VesNavi's observed writes are immediate. This is a concrete timing difference, not proof of a firmware-required minimum or a guaranteed fix. The candidates differ in scheduling strategy; do not label a copied delay as a verified cause.
 
 Correction of the v2 recommendation: immediate disconnection censored subsequent notifications, but two reference implementations now support the failure interpretation. Waiting for a hypothetical delayed 0F is no longer the primary proposed remedy. V2 remains passive diagnostic coverage and is not recommended as an established compatibility update. No speculative phone-name, padding, ID, or timing change was made during this comparison. First-pairing registration state, OS-level association and timing remain hypotheses until supported by matching evidence.
+
+## iOS 2.14.2 (156) and the next ignition cycle
+
+The supplied IPA identifies itself as `it.piaggio.vespasport`. Its Info.plist
+declares both CoreBluetooth background roles. The arm64 executable carries
+LC_ENCRYPTION_INFO_64 (cryptid 1) and visible HELLA vehicle event names.
+The packaged pairing tutorial tells riders to enter pairing mode at key-on,
+select the PMP3 entry with a headset icon in iOS Settings, and finish in the app.
+These are static observations. They do not establish packet contents, how the
+official app stores credentials, or what happened during an app switch.
+
+The successful VesNavi recording contains a new-pairing request and acceptance.
+The later failed recording contains neither. A system Bluetooth bond alone
+cannot restore an absent application credential. Devices remain keyed by their
+CoreBluetooth identifier. No name-based key migration is supported.
+
+CoreBluetooth can restore peripherals already connected or connecting
+([Apple background processing guide](https://developer.apple.com/library/archive/documentation/NetworkingInternetWeb/Conceptual/CoreBluetooth_concepts/CoreBluetoothBackgroundProcessingForIOSApps/PerformingTasksWhileYourAppIsInTheBackground.html)).
+Resume discovery on an already-connected remembered peripheral after power-on,
+reuse an active notification subscription, and perform fresh authentication.
+Read optional Device Information after acceptance. A late dashboard status must
+not expire a completed authentication. Ignition-cycle testing on this specific
+scooter remains outstanding.

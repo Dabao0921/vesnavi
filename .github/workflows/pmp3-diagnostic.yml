@@ -28,7 +28,7 @@ jobs:
         run: |
           git rev-parse HEAD > build-identity.txt
           xcodebuild -version >> build-identity.txt
-          echo 'Full VesNavi app with native Amap map/search/GPS guidance. Public configuration contains no SDK Key. iOS authenticated power-off reconnect classification corrected; existing authentication bytes unchanged; independent reconnect awaits vehicle verification.' >> build-identity.txt
+          echo 'Full VesNavi app with native Amap map/search/GPS guidance. Public configuration contains no SDK Key. iOS PMP3 restoration, persisted pairing and Chinese localization; physical reconnect awaits vehicle verification.' >> build-identity.txt
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Fetch verified Amap SDKs and create empty public configuration

@@ -12,34 +12,34 @@ struct QuickPlaces: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     if let home = places.home {
-                        chip(L("Nhà", "Home"), "house.fill") { go(home) }
+                        chip(L("Nhà", "Home", "家"), "house.fill") { go(home) }
                             .accessibilityIdentifier("homeChip")
                     }
                     if let work = places.work {
-                        chip(L("Công ty", "Work"), "briefcase.fill") { go(work) }
+                        chip(L("Công ty", "Work", "公司"), "briefcase.fill") { go(work) }
                     }
                     if let spot = places.parking {
-                        chip("\(L("Xe đỗ", "Parked")) · \(spot.date.formatted(.relative(presentation: .named).locale(appLocale)))", "parkingsign") {
+                        chip("\(L("Xe đỗ", "Parked", "停车位置")) · \(spot.date.formatted(.relative(presentation: .named).locale(appLocale)))", "parkingsign") {
                             showParking = true
                         }
                     }
                 }
             }
-            .confirmationDialog(L("Chỗ đỗ xe", "Parking spot"), isPresented: $showParking, titleVisibility: .visible) {
+            .confirmationDialog(L("Chỗ đỗ xe", "Parking spot", "停车位置"), isPresented: $showParking, titleVisibility: .visible) {
                 if let spot = places.parking {
-                    Button(L("Chỉ đường đi bộ (Apple Maps)", "Walking directions (Apple Maps)")) {
+                    Button(L("Chỉ đường đi bộ (Apple Maps)", "Walking directions (Apple Maps)", "步行前往（苹果地图）")) {
                         let item = MKMapItem(placemark: MKPlacemark(coordinate: spot.coordinate))
                         item.name = "Xe Vespa"
                         item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
                     }
-                    Button(L("Đặt lại tại vị trí hiện tại", "Set to where I am now")) { model.setParkingHere() }
-                    Button(L("Xoá chỗ đỗ", "Clear parking spot"), role: .destructive) { places.clearParking() }
+                    Button(L("Đặt lại tại vị trí hiện tại", "Set to where I am now", "将当前位置设为停车点")) { model.setParkingHere() }
+                    Button(L("Xoá chỗ đỗ", "Clear parking spot", "清除停车位置"), role: .destructive) { places.clearParking() }
                 }
             } message: {
                 if let spot = places.parking {
                     let accuracy = spot.accuracy.map { " (± \(Int($0.rounded())) m)" } ?? ""
                     Text(L("Lưu lúc \(savedAt(spot.date)) khi tắt xe\(accuracy). Lệch thì đứng cạnh xe và chọn \"Đặt lại tại vị trí hiện tại\".",
-                           "Saved at \(savedAt(spot.date)) when the scooter was switched off\(accuracy). If it's off, stand next to the scooter and choose \"Set to where I am now\"."))
+                           "Saved at \(savedAt(spot.date)) when the scooter was switched off\(accuracy). If it's off, stand next to the scooter and choose \"Set to where I am now\".", "车辆熄火时记录于 \(savedAt(spot.date))\(accuracy)。如位置有误，可在车旁选择“将当前位置设为停车点”。"))
                 }
             }
         }
@@ -74,12 +74,12 @@ struct SavePlaceMenu: View {
     var body: some View {
         let places = model.places
         Menu {
-            Button(places.isFavorite(place) ? L("Bỏ yêu thích", "Remove from favourites") : L("Thêm vào yêu thích", "Add to favourites"),
+            Button(places.isFavorite(place) ? L("Bỏ yêu thích", "Remove from favourites", "取消收藏") : L("Thêm vào yêu thích", "Add to favourites", "添加到收藏"),
                    systemImage: places.isFavorite(place) ? "star.slash" : "star") {
                 places.toggleFavorite(place)
             }
-            Button(L("Đặt làm Nhà", "Set as Home"), systemImage: "house") { places.setHome(rename(place, L("Nhà", "Home"))) }
-            Button(L("Đặt làm Công ty", "Set as Work"), systemImage: "briefcase") { places.setWork(rename(place, L("Công ty", "Work"))) }
+            Button(L("Đặt làm Nhà", "Set as Home", "设为家"), systemImage: "house") { places.setHome(rename(place, L("Nhà", "Home", "家"))) }
+            Button(L("Đặt làm Công ty", "Set as Work", "设为公司"), systemImage: "briefcase") { places.setWork(rename(place, L("Công ty", "Work", "公司"))) }
         } label: {
             Image(systemName: places.isFavorite(place) ? "star.fill" : "star")
                 .font(.subheadline.weight(.bold))
@@ -105,26 +105,26 @@ struct SavedPlacesList: View {
     var body: some View {
         let places = model.places
         if places.home != nil || places.work != nil {
-            Section(L("Đi nhanh", "Quick")) {
+            Section(L("Đi nhanh", "Quick", "快捷地点")) {
                 if let home = places.home { row(home, "house.fill") }
                 if let work = places.work { row(work, "briefcase.fill") }
             }
         }
         if !places.favorites.isEmpty {
-            Section(L("Yêu thích", "Favourites")) {
+            Section(L("Yêu thích", "Favourites", "收藏夹")) {
                 ForEach(places.favorites) { p in
                     row(p, "star.fill")
-                        .swipeActions { Button(L("Xoá", "Delete"), role: .destructive) { places.removeFavorite(p.id) } }
+                        .swipeActions { Button(L("Xoá", "Delete", "删除"), role: .destructive) { places.removeFavorite(p.id) } }
                 }
             }
         }
         if !places.recents.isEmpty {
-            Section(L("Gần đây", "Recent")) {
+            Section(L("Gần đây", "Recent", "最近使用")) {
                 ForEach(places.recents) { p in
                     row(p, "clock.arrow.circlepath")
                         .swipeActions {
-                            Button(L("Xoá", "Delete"), role: .destructive) { places.removeRecent(p.id) }
-                            Button(L("Yêu thích", "Favourite")) { places.toggleFavorite(p) }.tint(.yellow)
+                            Button(L("Xoá", "Delete", "删除"), role: .destructive) { places.removeRecent(p.id) }
+                            Button(L("Yêu thích", "Favourite", "收藏")) { places.toggleFavorite(p) }.tint(.yellow)
                         }
                 }
             }

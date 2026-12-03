@@ -5,22 +5,31 @@ import Foundation
 public enum InstructionFormatter {
     public static func text(for maneuver: Maneuver, street: String?, language: Language = .vi) -> String {
         let street = street?.trimmingCharacters(in: .whitespaces).nilIfEmpty
-        let onto = language.pick("vào", "onto")
+        func withStreet(_ verb: String) -> String {
+            guard let street else { return verb }
+            return language.pick("\(verb) vào \(street)", "\(verb) onto \(street)", "\(verb)进入\(street)")
+        }
         switch maneuver {
         case .depart:
-            return street.map { language.pick("Bắt đầu trên \($0)", "Start on \($0)") } ?? language.pick("Bắt đầu", "Start")
+            return street.map { language.pick("Bắt đầu trên \($0)", "Start on \($0)", "从\($0)出发") } ?? language.pick("Bắt đầu", "Start", "开始")
         case .arrive:
-            return language.pick("Đến nơi", "Arrived")
+            return language.pick("Đến nơi", "Arrived", "已到达")
         case .roundabout(let exit):
-            let base = exit.map { language.pick("Vào vòng xuyến, ra lối thứ \($0)", "At the roundabout, take exit \($0)") }
-                ?? language.pick("Đi qua vòng xuyến", "Go through the roundabout")
-            return street.map { "\(base) \(onto) \($0)" } ?? base
+            let base = exit.map { language.pick("Vào vòng xuyến, ra lối thứ \($0)", "At the roundabout, take exit \($0)", "进入环岛，从第 \($0) 个出口驶出") }
+                ?? language.pick("Đi qua vòng xuyến", "Go through the roundabout", "通过环岛")
+            return withStreet(base)
         case .straight:
-            let verb = language.pick("Đi thẳng", "Continue straight")
-            return street.map { "\(verb) \(onto) \($0)" } ?? verb
+            let verb = language.pick("Đi thẳng", "Continue straight", "直行")
+            return withStreet(verb)
         default:
-            let verb = (language == .vi ? verbs : verbsEN)[maneuver] ?? language.pick("Tiếp tục", "Continue")
-            return street.map { "\(verb) \(onto) \($0)" } ?? verb
+            let directions: [Maneuver: String]
+            switch language {
+            case .vi: directions = verbs
+            case .en: directions = verbsEN
+            case .zhHans: directions = verbsZH
+            }
+            let verb = directions[maneuver] ?? language.pick("Tiếp tục", "Continue", "继续行驶")
+            return withStreet(verb)
         }
     }
 
@@ -35,6 +44,12 @@ public enum InstructionFormatter {
         .keepRight: "Đi về bên phải",
         .uTurnLeft: "Quay đầu",
         .uTurnRight: "Quay đầu",
+    ]
+
+    private static let verbsZH: [Maneuver: String] = [
+        .slightLeft: "向左前方行驶", .left: "左转", .sharpLeft: "向左急转",
+        .slightRight: "向右前方行驶", .right: "右转", .sharpRight: "向右急转",
+        .keepLeft: "靠左行驶", .keepRight: "靠右行驶", .uTurnLeft: "掉头", .uTurnRight: "掉头"
     ]
 
     private static let verbsEN: [Maneuver: String] = [
@@ -67,7 +82,7 @@ public enum DistanceFormatter {
         let km = r / 1000
         if km >= 10 { return "\(Int(km.rounded())) km" }
         let tenths = Int((km * 10).rounded())
-        return "\(tenths / 10)\(language.pick(",", "."))\(tenths % 10) km"
+        return "\(tenths / 10)\(language.pick(",", ".", "."))\(tenths % 10) km"
     }
 }
 

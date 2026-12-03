@@ -18,16 +18,16 @@ final class VespaBLE: NSObject, DashboardSink {
 
         var title: String {
             switch self {
-            case .off: return L("Bluetooth tắt", "Bluetooth off")
-            case .unauthorized: return L("Chưa cấp quyền Bluetooth", "Bluetooth permission needed")
-            case .idle: return L("Chưa kết nối", "Not connected")
-            case .scanning: return L("Đang quét…", "Scanning…")
-            case .connecting: return L("Đang kết nối…", "Connecting…")
-            case .discovering: return L("Đang đọc dịch vụ…", "Reading services…")
-            case .handshaking: return L("Đang bắt tay…", "Handshaking…")
-            case .waitingForScooter: return L("Chờ xe kết nối vào iPhone…", "Waiting for the scooter…")
-            case .ready: return L("✅ Sẵn sàng", "✅ Ready")
-            case .unknownService: return L("⚠️ Không nhận ra dịch vụ Bluetooth của xe", "⚠️ Unknown scooter Bluetooth service")
+            case .off: return L("Bluetooth tắt", "Bluetooth off", "蓝牙已关闭")
+            case .unauthorized: return L("Chưa cấp quyền Bluetooth", "Bluetooth permission needed", "需要蓝牙权限")
+            case .idle: return L("Chưa kết nối", "Not connected", "未连接")
+            case .scanning: return L("Đang quét…", "Scanning…", "正在扫描…")
+            case .connecting: return L("Đang kết nối…", "Connecting…", "正在连接…")
+            case .discovering: return L("Đang đọc dịch vụ…", "Reading services…", "正在读取服务…")
+            case .handshaking: return L("Đang bắt tay…", "Handshaking…", "正在握手…")
+            case .waitingForScooter: return L("Chờ xe kết nối vào iPhone…", "Waiting for the scooter…", "正在等待车辆…")
+            case .ready: return L("✅ Sẵn sàng", "✅ Ready", "已就绪")
+            case .unknownService: return L("⚠️ Không nhận ra dịch vụ Bluetooth của xe", "⚠️ Unknown scooter Bluetooth service", "未知的车辆蓝牙服务")
             }
         }
     }
@@ -97,8 +97,8 @@ final class VespaBLE: NSObject, DashboardSink {
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .off: return L("Tắt (\"NO ADDRESS\" như app gốc)", "Off (\"NO ADDRESS\" like the official app)")
-            case .text: return L("Nhiệt độ nước mát + ắc quy", "Coolant + battery")
+            case .off: return L("Tắt (\"NO ADDRESS\" như app gốc)", "Off (\"NO ADDRESS\" like the official app)", "关闭（仪表显示 NO ADDRESS）")
+            case .text: return L("Nhiệt độ nước mát + ắc quy", "Coolant + battery", "冷却液温度和电池电压")
             }
         }
     }
@@ -150,9 +150,9 @@ final class VespaBLE: NSObject, DashboardSink {
     @ObservationIgnored private var keyRetry: Task<Void, Never>?
     @ObservationIgnored private var queue: [[UInt8]] = []
     @ObservationIgnored private var writeInFlight = false
-    @ObservationIgnored private var pendingPMP3Service: CBService?
+    @ObservationIgnored private var pendingDeviceInfo: CBService?
+    @ObservationIgnored private var restoredPeripheral: CBPeripheral?
     @ObservationIgnored private var deviceInfoReads: [CBCharacteristic] = []
-    @ObservationIgnored private var deviceInfoDeadline: Task<Void, Never>?
     private static let deviceInfoIDs = ["2A29", "2A24", "2A26", "2A27", "2A28"]
     @ObservationIgnored private var pmp3Failed = false
     @ObservationIgnored private var handshakeDeadline: Task<Void, Never>?
@@ -218,7 +218,6 @@ final class VespaBLE: NSObject, DashboardSink {
         static let idleDisplay = "vespaIdleDisplay"
         static let warnings = "vespaWarnings"
         static let clockSync = "vespaClockSync"
-        static func pairing(_ id: UUID) -> String { "vespaPairing.\(id.uuidString)" }
     }
 
     override init() {
@@ -243,7 +242,7 @@ final class VespaBLE: NSObject, DashboardSink {
                                        options: [CBCentralManagerOptionRestoreIdentifierKey: "vespa.central"])
             peripheralManager = CBPeripheralManager(delegate: self, queue: nil,
                                                     options: [CBPeripheralManagerOptionRestoreIdentifierKey: "vespa.server"])
-            append(L("Khởi tạo Bluetooth — iOS \(UIDevice.current.systemVersion), máy \(UIDevice.current.model)", "Bluetooth init — iOS \(UIDevice.current.systemVersion), device \(UIDevice.current.model)"))
+            append(L("Khởi tạo Bluetooth — iOS \(UIDevice.current.systemVersion), máy \(UIDevice.current.model)", "Bluetooth init — iOS \(UIDevice.current.systemVersion), device \(UIDevice.current.model)", "蓝牙初始化：iOS \(UIDevice.current.systemVersion)，设备 \(UIDevice.current.model)"))
         }
     }
 
@@ -253,7 +252,7 @@ final class VespaBLE: NSObject, DashboardSink {
         discovered.removeAll()
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         state = .scanning
-        append(L("Bắt đầu quét", "Scan started"))
+        append(L("Bắt đầu quét", "Scan started", "已开始扫描"))
     }
 
     /// One-tap connect: the remembered scooter, otherwise the first Vespa found by a scan.
@@ -280,11 +279,11 @@ final class VespaBLE: NSObject, DashboardSink {
         central.stopScan()
         if awaitingScooter || server != nil {
             // A second key link while the data link runs makes the scooter drop both (seen on the scooter).
-            append(L("Đang có link dữ liệu với xe — bỏ qua lệnh kết nối (bấm Ngắt trước nếu muốn làm lại)", "Data link already active — connect ignored (tap Disconnect first to start over)"))
+            append(L("Đang có link dữ liệu với xe — bỏ qua lệnh kết nối (bấm Ngắt trước nếu muốn làm lại)", "Data link already active — connect ignored (tap Disconnect first to start over)", "数据通道已连接，如需重连请先断开。"))
             return
         }
         if p.identifier == peripheral?.identifier, p.state != .disconnected {
-            append(L("Đang kết nối / đã kết nối \(p.name ?? "") — bỏ qua lệnh kết nối trùng", "Already connecting/connected \(p.name ?? "") — duplicate connect ignored"))
+            append(L("Đang kết nối / đã kết nối \(p.name ?? "") — bỏ qua lệnh kết nối trùng", "Already connecting/connected \(p.name ?? "") — duplicate connect ignored", "正在连接或已连接 \(p.name ?? "")，已忽略重复请求"))
             return
         }
         userDisconnected = false
@@ -293,7 +292,7 @@ final class VespaBLE: NSObject, DashboardSink {
         peripheral = p
         p.delegate = self
         state = .connecting
-        append(L("Kết nối tới \(p.name ?? id.uuidString)", "Connecting to \(p.name ?? id.uuidString)"))
+        append(L("Kết nối tới \(p.name ?? id.uuidString)", "Connecting to \(p.name ?? id.uuidString)", "正在连接 \(p.name ?? id.uuidString)"))
         central.connect(p)
     }
 
@@ -316,11 +315,15 @@ final class VespaBLE: NSObject, DashboardSink {
         // Forgetting a live PMP3 identity must also revoke the current session.
         if linkProtocol == .pmp3 { disconnect() }
         if let id = peripheral?.identifier ?? lastPeripheralID {
-            UserDefaults.standard.removeObject(forKey: Keys.pairing(id))
+            do { try PMP3PairingStore.forget(id) }
+            catch {
+                pmp3Failure = L("Không xoá được ghép đôi", "Could not remove pairing", "无法清除本机配对记录") + " (\((error as NSError).code))"
+                return
+            }
         }
         UserDefaults.standard.removeObject(forKey: Keys.lastPeripheral)
         pairing = nil
-        append(L("Đã xoá thông tin ghép đôi", "Pairing info cleared"))
+        append(L("Đã xoá thông tin ghép đôi", "Pairing info cleared", "已清除配对信息"))
     }
 
     /// `payload` is the bare 0xC6 dash packet; PMP3 adds its 55 01 05 header, Cobo indicates it as-is.
@@ -392,9 +395,9 @@ final class VespaBLE: NSObject, DashboardSink {
     // MARK: - DashboardSink
 
     func send(_ state: NavigationState) {
-        let text = state.hasArrived ? L("Đến nơi", "Arrived")
+        let text = state.hasArrived ? L("Đến nơi", "Arrived", "已到达")
             : "\(DistanceFormatter.text(state.distanceToManeuver, language: appLanguage)) · \(state.instruction)"
-        lastMessage = isReady ? text : L("\(text) (xe chưa kết nối)", "\(text) (scooter not connected)")
+        lastMessage = isReady ? text : L("\(text) (xe chưa kết nối)", "\(text) (scooter not connected)", "\(text)（车辆未连接）")
         guard isReady else { return }
         sendDash(server != nil ? Cobo.dashPayload(for: state, language: appLanguage)
                                : PMP3.dashPacket(for: state, options: dashOptions, includeHeader: false))
@@ -433,7 +436,7 @@ final class VespaBLE: NSObject, DashboardSink {
 
     private func enqueue(_ bytes: [UInt8]) {
         guard writeChar != nil else {
-            append(L("⚠️ Chưa có kênh ghi — bỏ qua \(Hex.encode(bytes))", "⚠️ No write channel yet — dropped \(Hex.encode(bytes))"))
+            append(L("⚠️ Chưa có kênh ghi — bỏ qua \(Hex.encode(bytes))", "⚠️ No write channel yet — dropped \(Hex.encode(bytes))", "写入通道尚未就绪，已丢弃 \(Hex.encode(bytes))"))
             return
         }
         queue.append(bytes)
@@ -502,27 +505,35 @@ final class VespaBLE: NSObject, DashboardSink {
             pairing = p
             logSecrets.insert(p.deviceID)
             if let key = p.key { logSecrets.insert(key) }
-            if let id = peripheral?.identifier, let data = try? JSONEncoder().encode(p) {
-                UserDefaults.standard.set(data, forKey: Keys.pairing(id))
+            guard let id = peripheral?.identifier else { failPMP3("Missing peripheral identity"); return }
+            do { try PMP3PairingStore.save(p, for: id) }
+            catch {
+                failPMP3(L("Không lưu được ghép đôi", "Cannot save pairing", "无法保存配对记录") + " (\((error as NSError).code))")
+                return
             }
-            append(L("Lưu pairing", "Pairing saved") + ": id=\(Hex.encode(p.deviceID, separator: "")) key=\(p.key.map { Hex.encode($0, separator: "") } ?? "-")")
+            append(L("Lưu pairing", "Pairing saved", "配对信息已保存"))
         case .newPairingRequested:
-            append(L("🔑 Xe yêu cầu ghép đôi mới — nếu màn hình xe hỏi, hãy bấm xác nhận", "🔑 Scooter asks for a new pairing — confirm on the TFT if asked"))
+            append(L("🔑 Xe yêu cầu ghép đôi mới — nếu màn hình xe hỏi, hãy bấm xác nhận", "🔑 Scooter asks for a new pairing — confirm on the TFT if asked", "车辆请求首次配对，如仪表提示，请确认。"))
         case .authStatus(let bytes):
             append("PMP3 status len=\(bytes.count) payloadAllZero=\(bytes.dropFirst(2).allSatisfy { $0 == 0 }) phase=\(pmp3Phase.rawValue); before a submitted key exchange: UNCONFIRMED, no auth granted")
         case .failed(let reason):
             failPMP3(reason)
         case .authenticated:
-            append(L("✅ Xe chấp nhận thiết bị", "✅ Scooter accepted the phone"))
+            handshakeDeadline?.cancel()
+            handshakeDeadline = nil
+            if let info = pendingDeviceInfo {
+                pendingDeviceInfo = nil
+                peripheral?.discoverCharacteristics(Self.deviceInfoIDs.map { CBUUID(string: $0) }, for: info)
+            }
+            append(L("✅ Xe chấp nhận thiết bị", "✅ Scooter accepted the phone", "车辆已接受此手机"))
         case .ready(let ready):
             state = ready ? .ready : .handshaking
-            append(ready ? L("✅ Được phép gửi dẫn đường PMP3", "✅ PMP3 navigation TX permitted") : L("Chưa xác nhận điều kiện gửi PMP3", "PMP3 TX conditions not confirmed"))
+            append(ready ? L("✅ Được phép gửi dẫn đường PMP3", "✅ PMP3 navigation TX permitted", "PMP3 已允许发送导航") : L("Chưa xác nhận điều kiện gửi PMP3", "PMP3 TX conditions not confirmed", "PMP3 导航发送条件尚未满足"))
             if ready {
-                handshakeDeadline?.cancel()
-                handshakeDeadline = nil
-                startPMP3KeepAlive()
+                if pmp3KeepAlive == nil { startPMP3KeepAlive() }
             } else {
                 pmp3KeepAlive?.cancel()
+                pmp3KeepAlive = nil
                 pmp3NavigationActive = false
                 lastDash = nil
                 queue.removeAll { $0.starts(with: PMP3.dashHeader + [PMP3.dashTag]) }
@@ -531,9 +542,9 @@ final class VespaBLE: NSObject, DashboardSink {
             firmwareInfo = "variant \(variant) · fw \(fw) · hw \(hw)"
             append("Firmware: \(firmwareInfo ?? "")")
         case .button(let b):
-            append(L("Nút trên xe: \(b)", "Scooter button: \(b)"))
+            append(L("Nút trên xe: \(b)", "Scooter button: \(b)", "车辆按键：\(b)"))
         case .unhandled(let b):
-            append(L("(chưa xử lý) \(Hex.encode(b))", "(unhandled) \(Hex.encode(b))"))
+            append(L("(chưa xử lý) \(Hex.encode(b))", "(unhandled) \(Hex.encode(b))", "未处理：\(Hex.encode(b))"))
         }
     }
 
@@ -563,33 +574,16 @@ final class VespaBLE: NSObject, DashboardSink {
         if !pmp3Ready { pmp3NavigationActive = false }
     }
 
-    private func armDeviceInfoDeadline() {
-        deviceInfoDeadline?.cancel()
-        deviceInfoDeadline = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
-            self?.failPMP3("Device Information read/discovery callback timeout (3s)")
-        }
-    }
-
     private func readNextDeviceInfo() {
-        guard let p = peripheral, !pmp3Failed else { return }
-        if let c = deviceInfoReads.first {
-            append("DIS READ char=\(c.uuid)")
-            armDeviceInfoDeadline()
-            p.readValue(for: c)
-        } else if let primary = pendingPMP3Service {
-            deviceInfoDeadline?.cancel()
-            pendingPMP3Service = nil
-            p.discoverCharacteristics(nil, for: primary)
-        }
+        guard let p = peripheral, !pmp3Failed, let c = deviceInfoReads.first else { return }
+        append("DIS READ char=\(c.uuid)")
+        p.readValue(for: c)
     }
 
     /// Clears the central link only; a running Cobo data link is unaffected.
     private func resetCentralLink() {
-        pendingPMP3Service = nil
+        pendingDeviceInfo = nil
         deviceInfoReads.removeAll()
-        deviceInfoDeadline?.cancel()
-        deviceInfoDeadline = nil
         handshakeDeadline?.cancel()
         handshakeDeadline = nil
         writeDeadline?.cancel()
@@ -616,7 +610,7 @@ final class VespaBLE: NSObject, DashboardSink {
         peripheral = p
         p.delegate = self
         state = .connecting
-        append(L("Tự kết nối lại \(p.name ?? id.uuidString) (chờ xe bật)", "Auto-reconnect \(p.name ?? id.uuidString) (waiting for the scooter)"))
+        append(L("Tự kết nối lại \(p.name ?? id.uuidString) (chờ xe bật)", "Auto-reconnect \(p.name ?? id.uuidString) (waiting for the scooter)", "正在自动重连 \(p.name ?? id.uuidString)，等待车辆通电"))
         central.connect(p)  // iOS keeps this pending until the scooter is in range
     }
 
@@ -628,12 +622,12 @@ final class VespaBLE: NSObject, DashboardSink {
         keyRejections += 1
         let delay = min(10, 2 << min(keyRejections - 1, 3))
         guard UIApplication.shared.applicationState == .active else {
-            append(L("Xe ngắt ngay sau khi trả lời thử thách (lần \(keyRejections)) — thử lại", "Scooter dropped the link right after the challenge reply (\(keyRejections)×) — retrying"))
+            append(L("Xe ngắt ngay sau khi trả lời thử thách (lần \(keyRejections)) — thử lại", "Scooter dropped the link right after the challenge reply (\(keyRejections)×) — retrying", "车辆在收到认证应答后断开（第 \(keyRejections) 次），正在重试"))
             reconnectIfRemembered()
             return
         }
         append(L("Xe ngắt ngay sau khi trả lời thử thách (lần \(keyRejections)) — xe có thể vừa bật hoặc đang bận với iPhone; thử lại sau \(delay) s",
-                 "Scooter dropped the link right after the challenge reply (\(keyRejections)×) — it may have just been switched on or be busy with the iPhone; retrying in \(delay) s"))
+                 "Scooter dropped the link right after the challenge reply (\(keyRejections)×) — it may have just been switched on or be busy with the iPhone; retrying in \(delay) s", "车辆在收到认证应答后断开（第 \(keyRejections) 次），可能刚刚通电或正忙，将在 \(delay) 秒后重试"))
         keyRetry?.cancel()
         keyRetry = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
@@ -657,9 +651,9 @@ final class VespaBLE: NSObject, DashboardSink {
     private func handle(_ event: CoboKeyFetch.Event) {
         switch event {
         case .challenge(let b, let reply):
-            append(L("🔑 Link lấy khoá: xe gửi thử thách \(Hex.encode(b))", "🔑 Key link: challenge \(Hex.encode(b))"))
+            append(L("🔑 Link lấy khoá: xe gửi thử thách \(Hex.encode(b))", "🔑 Key link: challenge \(Hex.encode(b))", "密钥通道收到质询：\(Hex.encode(b))"))
             guard let p = peripheral, let c = writeChar else {
-                append(L("⚠️ Chưa có kênh ghi 9B00 — không trả lời được thử thách", "⚠️ No 9B00 write channel — can't answer the challenge"))
+                append(L("⚠️ Chưa có kênh ghi 9B00 — không trả lời được thử thách", "⚠️ No 9B00 write channel — can't answer the challenge", "缺少 9B00 写入通道，无法应答"))
                 return
             }
             // The official app answers with a write command (no response) ~5 ms after the challenge.
@@ -667,8 +661,8 @@ final class VespaBLE: NSObject, DashboardSink {
             let noResp = c.properties.contains(.writeWithoutResponse)
                 && p.maximumWriteValueLength(for: .withoutResponse) >= reply.count
             let type: CBCharacteristicWriteType = noResp ? .withoutResponse : .withResponse
-            if !noResp { append(L("⚠️ Gói ghi không phản hồi quá nhỏ (\(p.maximumWriteValueLength(for: .withoutResponse)) byte) — dùng ghi có phản hồi", "⚠️ Write-without-response too small (\(p.maximumWriteValueLength(for: .withoutResponse)) bytes) — using write with response")) }
-            append(L("TX \(Hex.encode(reply)) — trả lời thử thách, chờ xe gửi câu trả lời 6 byte", "TX \(Hex.encode(reply)) — challenge reply, waiting for the 6-byte answer"))
+            if !noResp { append(L("⚠️ Gói ghi không phản hồi quá nhỏ (\(p.maximumWriteValueLength(for: .withoutResponse)) byte) — dùng ghi có phản hồi", "⚠️ Write-without-response too small (\(p.maximumWriteValueLength(for: .withoutResponse)) bytes) — using write with response", "无响应写入上限仅 \(p.maximumWriteValueLength(for: .withoutResponse)) 字节，改用带响应写入")) }
+            append(L("TX \(Hex.encode(reply)) — trả lời thử thách, chờ xe gửi câu trả lời 6 byte", "TX \(Hex.encode(reply)) — challenge reply, waiting for the 6-byte answer", "已发送应答 \(Hex.encode(reply))，等待 6 字节回复"))
             p.writeValue(Data(reply), for: c, type: type)
             keyReplyPending = true
         case .answer(let a):
@@ -676,10 +670,10 @@ final class VespaBLE: NSObject, DashboardSink {
             keyRejections = 0
             coboAnswer = a
             logSecrets.insert(a)
-            append(L("🔑 Link lấy khoá: nhận câu trả lời \(Hex.encode(a))", "🔑 Key link: answer \(Hex.encode(a))"))
+            append(L("🔑 Link lấy khoá: nhận câu trả lời \(Hex.encode(a))", "🔑 Key link: answer \(Hex.encode(a))", "密钥通道收到回复：\(Hex.encode(a))"))
             beginServerPhase()
         case .ignored(let b):
-            append(L("(link lấy khoá, bỏ qua) \(Hex.encode(b))", "(key link, ignored) \(Hex.encode(b))"))
+            append(L("(link lấy khoá, bỏ qua) \(Hex.encode(b))", "(key link, ignored) \(Hex.encode(b))", "密钥通道已忽略：\(Hex.encode(b))"))
         }
     }
 
@@ -687,7 +681,7 @@ final class VespaBLE: NSObject, DashboardSink {
     /// the scooter reconnects to the iPhone's GATT server within a fraction of a second.
     private func beginServerPhase() {
         guard let pm = peripheralManager, pm.state == .poweredOn, coboServiceAdded else {
-            append(L("⚠️ iPhone chưa sẵn sàng làm máy chủ Bluetooth — đóng link và thử lại", "⚠️ iPhone GATT server not ready — closing the link, will retry"))
+            append(L("⚠️ iPhone chưa sẵn sàng làm máy chủ Bluetooth — đóng link và thử lại", "⚠️ iPhone GATT server not ready — closing the link, will retry", "iPhone GATT 服务尚未就绪，关闭连接后重试"))
             addCoboServiceIfNeeded()
             if let p = peripheral { central?.cancelPeripheralConnection(p) }  // didDisconnect retries
             return
@@ -697,14 +691,14 @@ final class VespaBLE: NSObject, DashboardSink {
         if !pm.isAdvertising {
             pm.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [CBUUID(string: Cobo.serviceUUID)]])
         }
-        append(L("Phát quảng bá dịch vụ Cobo và đóng link lấy khoá (giống app chính hãng)", "Advertising the Cobo service and closing the key link (like the official app)"))
+        append(L("Phát quảng bá dịch vụ Cobo và đóng link lấy khoá (giống app chính hãng)", "Advertising the Cobo service and closing the key link (like the official app)", "正在广播 Cobo 服务并关闭密钥通道"))
         if let p = peripheral { central?.cancelPeripheralConnection(p) }
         serverWatchdog?.cancel()
         serverWatchdog = Task { [weak self] in
             // The official app also re-runs the key link ~10 s after a scooter that never connected back.
             try? await Task.sleep(nanoseconds: 10_000_000_000)
             guard let self, !Task.isCancelled, self.awaitingScooter else { return }
-            self.append(L("⚠️ Xe không kết nối vào iPhone sau 10 s — thử lại từ đầu", "⚠️ Scooter didn't connect back within 10 s — starting over"))
+            self.append(L("⚠️ Xe không kết nối vào iPhone sau 10 s — thử lại từ đầu", "⚠️ Scooter didn't connect back within 10 s — starting over", "车辆 10 秒内没有回连，正在重试"))
             self.endServerLink(reconnect: true)
         }
     }
@@ -746,26 +740,26 @@ final class VespaBLE: NSObject, DashboardSink {
     private func handle(_ event: CoboServerSession.Event) {
         switch event {
         case .answerSent:
-            append(L("🔑 Xe hỏi câu trả lời → đã gửi, bắt đầu khởi tạo PMP2", "🔑 Scooter asked for the answer → sent, starting PMP2 init"))
+            append(L("🔑 Xe hỏi câu trả lời → đã gửi, bắt đầu khởi tạo PMP2", "🔑 Scooter asked for the answer → sent, starting PMP2 init", "车辆请求认证应答，已发送并开始初始化 PMP2"))
         case .missingAnswer:
-            append(L("⚠️ Xe hỏi câu trả lời nhưng link lấy khoá chưa cung cấp — sẽ thử lại", "⚠️ Scooter asked for the answer but the key link has none — will retry"))
+            append(L("⚠️ Xe hỏi câu trả lời nhưng link lấy khoá chưa cung cấp — sẽ thử lại", "⚠️ Scooter asked for the answer but the key link has none — will retry", "车辆请求应答，但密钥通道尚未收到，将重试"))
             endServerLink(reconnect: true)
         case .command(let cmd, let payload):
-            append(L("Xe → lệnh DQ", "Scooter → DQ command") + " 0x\(String(format: "%02X", cmd)) [\(Hex.encode(payload))]")
+            append(L("Xe → lệnh DQ", "Scooter → DQ command", "收到车辆 DQ 指令") + " 0x\(String(format: "%02X", cmd)) [\(Hex.encode(payload))]")
         case .canData(let b):
             updateTelemetry(b)
             if Date().timeIntervalSince(lastCanLog) > 5 {
                 lastCanLog = Date()
-                append(L("Xe → dữ liệu CAN \(Hex.encode(b)) (chỉ ghi mỗi 5 s)", "Scooter → CAN data \(Hex.encode(b)) (logged every 5 s)"))
+                append(L("Xe → dữ liệu CAN \(Hex.encode(b)) (chỉ ghi mỗi 5 s)", "Scooter → CAN data \(Hex.encode(b)) (logged every 5 s)", "收到车辆 CAN 数据 \(Hex.encode(b))（每 5 秒记录一次）"))
             }
         case .ready:
             state = .ready
             if server?.initSkipped != true { stallResetTried = false }
-            append(L("✅ Màn hình sẵn sàng nhận dẫn đường (PMP2)", "✅ TFT ready for navigation (PMP2)"))
+            append(L("✅ Màn hình sẵn sàng nhận dẫn đường (PMP2)", "✅ TFT ready for navigation (PMP2)", "PMP2 仪表已可显示导航"))
             clockSync = clockSyncEnabled ? CoboClockSync() : nil
             startCoboStream()
         case .unhandled(let b):
-            append(L("(chưa xử lý) \(Hex.encode(b))", "(unhandled) \(Hex.encode(b))"))
+            append(L("(chưa xử lý) \(Hex.encode(b))", "(unhandled) \(Hex.encode(b))", "未处理：\(Hex.encode(b))"))
         }
     }
 
@@ -804,11 +798,11 @@ final class VespaBLE: NSObject, DashboardSink {
     /// Lab / settings: set the TFT clock now, whatever the automatic setting says.
     func syncClockNow() {
         guard server?.stage == .ready else {
-            append(L("⚠️ Chỉnh giờ chỉ gửi được khi xe ✅ Sẵn sàng (PMP2)", "⚠️ The clock can only be set while the scooter is ✅ Ready (PMP2)"))
+            append(L("⚠️ Chỉnh giờ chỉ gửi được khi xe ✅ Sẵn sàng (PMP2)", "⚠️ The clock can only be set while the scooter is ✅ Ready (PMP2)", "需等待 PMP2 就绪才能同步仪表时间"))
             return
         }
         clockSync = CoboClockSync()
-        append(L("🕒 Sẽ chỉnh giờ xe ở đầu phút tới", "🕒 Setting the scooter clock at the start of the next minute"))
+        append(L("🕒 Sẽ chỉnh giờ xe ở đầu phút tới", "🕒 Setting the scooter clock at the start of the next minute", "将在下一分钟开始时同步仪表时间"))
     }
 
     /// One step of the clock setting per stream tick, next to the dash packet (never instead of it).
@@ -820,7 +814,7 @@ final class VespaBLE: NSObject, DashboardSink {
         guard !frames.isEmpty else { return }
         if sync.sent == 1 {
             append(L("🕒 Chỉnh giờ xe: đồng hồ xe \(Self.clockText(latestTelemetry)) → điện thoại \(Self.clockText(now.hour, now.minute))",
-                     "🕒 Setting the scooter clock: scooter \(Self.clockText(latestTelemetry)) → phone \(Self.clockText(now.hour, now.minute))"))
+                     "🕒 Setting the scooter clock: scooter \(Self.clockText(latestTelemetry)) → phone \(Self.clockText(now.hour, now.minute))", "正在同步仪表时间：仪表 \(Self.clockText(latestTelemetry))，手机 \(Self.clockText(now.hour, now.minute))"))
         }
         for frame in frames { indicate(frame) }
         guard sync.isDone else { return }
@@ -830,14 +824,14 @@ final class VespaBLE: NSObject, DashboardSink {
             guard let self, !Task.isCancelled, self.server?.stage == .ready else { return }
             let phone = Calendar.current.dateComponents([.hour, .minute], from: Date())
             guard let t = self.latestTelemetry, let h = t.clockHour, let m = t.clockMinute else {
-                self.append(L("🕒 Đã gửi giờ; chưa có dữ liệu đồng hồ từ xe để kiểm tra", "🕒 Time sent; no clock data from the scooter to check it"))
+                self.append(L("🕒 Đã gửi giờ; chưa có dữ liệu đồng hồ từ xe để kiểm tra", "🕒 Time sent; no clock data from the scooter to check it", "已发送时间，尚未收到仪表时钟数据"))
                 return
             }
             let ok = h == phone.hour && m == phone.minute
             self.append(ok
-                ? L("🕒 ✅ Đồng hồ xe đã khớp điện thoại: \(Self.clockText(h, m))", "🕒 ✅ Scooter clock matches the phone: \(Self.clockText(h, m))")
+                ? L("🕒 ✅ Đồng hồ xe đã khớp điện thoại: \(Self.clockText(h, m))", "🕒 ✅ Scooter clock matches the phone: \(Self.clockText(h, m))", "仪表与手机时间一致：\(Self.clockText(h, m))")
                 : L("🕒 ⚠️ Đồng hồ xe vẫn là \(Self.clockText(h, m)) (điện thoại \(Self.clockText(phone.hour, phone.minute))) — màn hình này có thể không nhận lệnh chỉnh giờ",
-                    "🕒 ⚠️ Scooter clock still shows \(Self.clockText(h, m)) (phone \(Self.clockText(phone.hour, phone.minute))) — this TFT may not take the clock setting"))
+                    "🕒 ⚠️ Scooter clock still shows \(Self.clockText(h, m)) (phone \(Self.clockText(phone.hour, phone.minute))) — this TFT may not take the clock setting", "仪表仍显示 \(Self.clockText(h, m))，手机为 \(Self.clockText(phone.hour, phone.minute))，此仪表可能不支持校时"))
         }
     }
 
@@ -851,7 +845,7 @@ final class VespaBLE: NSObject, DashboardSink {
     /// Pop-up on the TFT (two lines, ASCII, ≤ 20 chars each). Cobo data link only.
     func showPopup(_ line1: String, _ line2: String) {
         guard server?.stage == .ready else {
-            append(L("⚠️ Popup chỉ gửi được khi xe ✅ Sẵn sàng", "⚠️ Pop-ups need the scooter to be ✅ Ready"))
+            append(L("⚠️ Popup chỉ gửi được khi xe ✅ Sẵn sàng", "⚠️ Pop-ups need the scooter to be ✅ Ready", "仪表就绪后才能发送弹窗"))
             return
         }
         popup = Cobo.popupPayload(line1, line2)
@@ -867,19 +861,19 @@ final class VespaBLE: NSObject, DashboardSink {
     private func checkWarnings(_ t: ScooterTelemetry) {
         guard warningsEnabled else { return }
         if let c = t.coolantC, t.engineRunning, c >= 105 {
-            warn(.coolantHot, L("Nhiet do cao", "Engine hot"), L("Nuoc mat \(c)C", "Coolant \(c)C"))
+            warn(.coolantHot, L("Nhiet do cao", "Engine hot", "发动机温度过高"), L("Nuoc mat \(c)C", "Coolant \(c)C", "冷却液 \(c)°C"))
         }
         // Running engine should charge at ~13.5–14.5 V; below 12.5 V for 30 s means it isn't.
         if let v = t.batteryVolts, t.engineRunning, v < 12.5 {
             if lowChargeSince == nil { lowChargeSince = Date() }
             if let since = lowChargeSince, Date().timeIntervalSince(since) > 30 {
-                warn(.notCharging, L("Ac quy khong sac", "Not charging"), String(format: "%.1fV", v))
+                warn(.notCharging, L("Ac quy khong sac", "Not charging", "未充电"), String(format: "%.1fV", v))
             }
         } else {
             lowChargeSince = nil
         }
         if let v = t.batteryVolts, !t.engineRunning, v < 11.8 {
-            warn(.batteryLow, L("Ac quy yeu", "Battery low"), String(format: "%.1fV", v))
+            warn(.batteryLow, L("Ac quy yeu", "Battery low", "电池电压过低"), String(format: "%.1fV", v))
         }
     }
 
@@ -952,10 +946,11 @@ extension VespaBLE: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
         let restored = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral]) ?? []
         MainActor.assumeIsolated {
-            guard let p = restored.first else { return }
+            guard let id = lastPeripheralID, let p = restored.first(where: { $0.identifier == id }) else { return }
+            restoredPeripheral = p
             peripheral = p
             p.delegate = self
-            append(L("Khôi phục Bluetooth sau khi iOS mở lại app (\(p.name ?? "xe"))", "Bluetooth restored after iOS relaunched the app (\(p.name ?? "scooter"))"))
+            append(L("Khôi phục Bluetooth sau khi iOS mở lại app (\(p.name ?? "xe"))", "Bluetooth restored after iOS relaunched the app (\(p.name ?? "scooter"))", "iOS 重新启动 App 后已恢复蓝牙（\(p.name ?? "scooter")）"))
         }
     }
 
@@ -965,8 +960,24 @@ extension VespaBLE: CBCentralManagerDelegate {
             switch s {
             case .poweredOn:
                 if state == .off || state == .unauthorized { state = .idle }
-                append(L("Bluetooth bật", "Bluetooth on"))
-                if autoConnectOnDiscovery && lastPeripheralID == nil { startScan() } else { reconnectIfRemembered() }
+                append(L("Bluetooth bật", "Bluetooth on", "蓝牙已开启"))
+                if let p = restoredPeripheral {
+                    restoredPeripheral = nil
+                    if p.state == .connected {
+                        beginConnectedLink(p)
+                        return
+                    }
+                    if p.state == .connecting {
+                        state = .connecting
+                        return
+                    }
+                }
+                if autoConnectOnDiscovery {
+                    autoConnectOnDiscovery = false
+                    quickConnect()
+                } else {
+                    reconnectIfRemembered()
+                }
             case .unauthorized:
                 state = .unauthorized
             default:
@@ -982,13 +993,13 @@ extension VespaBLE: CBCentralManagerDelegate {
         let services = ((advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []).map(\.uuidString)
         let rssi = RSSI.intValue
         MainActor.assumeIsolated {
-            let item = Discovered(id: id, name: name.isEmpty ? L("(không tên)", "(no name)") : name, rssi: rssi, services: services,
+            let item = Discovered(id: id, name: name.isEmpty ? L("(không tên)", "(no name)", "（未命名）") : name, rssi: rssi, services: services,
                                   isLikelyVespa: Self.isLikelyVespa(name: name, services: services))
             if let i = discovered.firstIndex(where: { $0.id == id }) {
                 discovered[i] = item
             } else {
                 discovered.append(item)
-                append(L("Thấy: \(item.name) RSSI \(rssi) dịch vụ [\(services.joined(separator: ","))]", "Found: \(item.name) RSSI \(rssi) services [\(services.joined(separator: ","))]"))
+                append(L("Thấy: \(item.name) RSSI \(rssi) dịch vụ [\(services.joined(separator: ","))]", "Found: \(item.name) RSSI \(rssi) services [\(services.joined(separator: ","))]", "发现 \(item.name)，信号强度 \(rssi)，服务 [\(services.joined(separator: ","))]"))
             }
             // Auto-connect only on a sure match (known service or the scooter's own name).
             if autoConnectOnDiscovery,
@@ -1003,24 +1014,29 @@ extension VespaBLE: CBCentralManagerDelegate {
 
     nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         MainActor.assumeIsolated {
-            keyRetry?.cancel()
-            keyRetry = nil
-            guard peripheral == self.peripheral else { return }
-            pmp3Failed = false
-            gattTable.removeAll()
-            deviceInformation.removeAll()
-            pmp3Failure = nil
-            pmp3NavigationWrites = 0
-            pmp3LastWrite = nil
-            firmwareInfo = nil
-            connectedName = peripheral.name
-            state = .discovering
-            resetCentralLink()
-            pmp3BLEConnected = false
-            UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: Keys.lastPeripheral)
-            append(L("Đã kết nối \(peripheral.name ?? "") — đọc toàn bộ dịch vụ", "Connected \(peripheral.name ?? "") — reading all services"))
-            peripheral.discoverServices(nil)
+            beginConnectedLink(peripheral)
         }
+    }
+
+    private func beginConnectedLink(_ peripheral: CBPeripheral) {
+        guard peripheral === self.peripheral, !userDisconnected, !isConnected else { return }
+        keyRetry?.cancel()
+        keyRetry = nil
+        pmp3Failed = false
+        gattTable.removeAll()
+        deviceInformation.removeAll()
+        pmp3Failure = nil
+        pmp3NavigationWrites = 0
+        pmp3LastWrite = nil
+        firmwareInfo = nil
+        connectedName = peripheral.name
+        state = .discovering
+        resetCentralLink()
+        linkProtocol = nil
+        pmp3BLEConnected = false
+        UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: Keys.lastPeripheral)
+        append(L("Đã kết nối \(peripheral.name ?? "") — đọc toàn bộ dịch vụ", "Connected \(peripheral.name ?? "") — reading all services", "已连接 \(peripheral.name ?? "")，正在读取服务"))
+        peripheral.discoverServices(nil)
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -1028,14 +1044,14 @@ extension VespaBLE: CBCentralManagerDelegate {
         MainActor.assumeIsolated {
             guard peripheral == self.peripheral else { return }
             pmp3BLEConnected = false
-            append(L("Kết nối thất bại: \(msg)", "Connection failed: \(msg)"))
+            append(L("Kết nối thất bại: \(msg)", "Connection failed: \(msg)", "连接失败：\(msg)"))
             state = .idle
             reconnectIfRemembered()
         }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        let msg = error?.localizedDescription ?? L("bình thường", "normal")
+        let msg = error?.localizedDescription ?? L("bình thường", "normal", "正常")
         MainActor.assumeIsolated {
             guard peripheral == self.peripheral else { return }
             pmp3BLEConnected = false
@@ -1052,10 +1068,10 @@ extension VespaBLE: CBCentralManagerDelegate {
             connectedName = nil
             if awaitingScooter || server != nil {
                 // Expected: we closed the Cobo key link ourselves; the data link takes over.
-                append(L("Đã đóng link lấy khoá (\(msg)) — chờ xe kết nối vào iPhone", "Key link closed (\(msg)) — waiting for the scooter to connect back"))
+                append(L("Đã đóng link lấy khoá (\(msg)) — chờ xe kết nối vào iPhone", "Key link closed (\(msg)) — waiting for the scooter to connect back", "密钥通道已关闭（\(msg)），等待车辆回连"))
                 return
             }
-            append(L("Mất kết nối (\(msg))", "Disconnected (\(msg))"))
+            append(L("Mất kết nối (\(msg))", "Disconnected (\(msg))", "已断开（\(msg)）"))
             state = .idle
             let rejected = keyReplyPending
             keyReplyPending = false
@@ -1076,31 +1092,24 @@ extension VespaBLE: CBPeripheralDelegate {
         let services = peripheral.services ?? []
         MainActor.assumeIsolated {
             guard peripheral == self.peripheral, !pmp3Failed else { return }
-            if let error { append(L("Lỗi đọc dịch vụ: \(error.localizedDescription)", "Service discovery error: \(error.localizedDescription)")) }
-            append(L("Dịch vụ: \(services.map(\.uuid.uuidString).joined(separator: ", "))", "Services: \(services.map(\.uuid.uuidString).joined(separator: ", "))"))
+            if let error { append(L("Lỗi đọc dịch vụ: \(error.localizedDescription)", "Service discovery error: \(error.localizedDescription)", "服务发现失败：\(error.localizedDescription)")) }
+            append(L("Dịch vụ: \(services.map(\.uuid.uuidString).joined(separator: ", "))", "Services: \(services.map(\.uuid.uuidString).joined(separator: ", "))", "服务：\(services.map(\.uuid.uuidString).joined(separator: ", "))"))
             if services.contains(where: { $0.uuid == CBUUID(string: PMP3.serviceUUID) }) {
                 linkProtocol = .pmp3
                 pmp3BLEConnected = true
             } else if services.contains(where: { $0.uuid == CBUUID(string: Cobo.serviceUUID) }) {
                 linkProtocol = .cobo
-                if !coboServiceAdded { append(L("⚠️ Dịch vụ máy chủ Cobo trên iPhone chưa sẵn sàng", "⚠️ Cobo GATT service on the iPhone not ready")) }
+                if !coboServiceAdded { append(L("⚠️ Dịch vụ máy chủ Cobo trên iPhone chưa sẵn sàng", "⚠️ Cobo GATT service on the iPhone not ready", "iPhone 上的 Cobo GATT 服务尚未就绪")) }
             } else {
                 linkProtocol = nil
                 state = .unknownService
-                append(L("⚠️ Không có dịch vụ PMP3 (0x1815) hay Cobo — chưa hỗ trợ xe này", "⚠️ No PMP3 (0x1815) or Cobo service — this scooter isn't supported yet"))
+                append(L("⚠️ Không có dịch vụ PMP3 (0x1815) hay Cobo — chưa hỗ trợ xe này", "⚠️ No PMP3 (0x1815) or Cobo service — this scooter isn't supported yet", "未找到 PMP3（1815）或 Cobo 服务，暂不支持此车"))
             }
-            if let linkProtocol { append(L("Giao thức: \(linkProtocol.rawValue)", "Protocol: \(linkProtocol.rawValue)")) }
+            if let linkProtocol { append(L("Giao thức: \(linkProtocol.rawValue)", "Protocol: \(linkProtocol.rawValue)", "协议：\(linkProtocol.rawValue)")) }
             guard peripheral == self.peripheral, !pmp3Failed else { return }
             if linkProtocol == .pmp3, let primary = services.first(where: { $0.uuid == CBUUID(string: PMP3.serviceUUID) }) {
-                pendingPMP3Service = primary
-                if let info = services.first(where: { $0.uuid == CBUUID(string: "180A") }) {
-                    append("DIS 180A: reading standard manufacturer/model/firmware/hardware/software before PMP3 subscription")
-                    armDeviceInfoDeadline()
-                    peripheral.discoverCharacteristics(Self.deviceInfoIDs.map { CBUUID(string: $0) }, for: info)
-                } else {
-                    append("DIS 180A unavailable; manufacturer/model/firmware unknown")
-                    readNextDeviceInfo()
-                }
+                pendingDeviceInfo = services.first { $0.uuid == CBUUID(string: "180A") }
+                peripheral.discoverCharacteristics(nil, for: primary)
             } else {
                 for s in services { peripheral.discoverCharacteristics(nil, for: s) }
             }
@@ -1113,7 +1122,6 @@ extension VespaBLE: CBPeripheralDelegate {
         MainActor.assumeIsolated {
             guard peripheral == self.peripheral, !pmp3Failed else { return }
             if serviceID == CBUUID(string: "180A"), linkProtocol == .pmp3 {
-                deviceInfoDeadline?.cancel()
                 if let error { append("DIS discovery error: \(error.localizedDescription)") }
                 deviceInfoReads = chars.filter { Self.deviceInfoIDs.contains($0.uuid.uuidString) && $0.properties.contains(.read) }
                 readNextDeviceInfo()
@@ -1147,9 +1155,13 @@ extension VespaBLE: CBPeripheralDelegate {
             if linkProtocol == .cobo { keyFetch = CoboKeyFetch() }
             if let notify = chars.first(where: { $0.uuid == CBUUID(string: ids.notify) }) {
                 state = .handshaking
-                peripheral.setNotifyValue(true, for: notify)
+                if linkProtocol == .pmp3, notify.isNotifying {
+                    self.peripheral(peripheral, didUpdateNotificationStateFor: notify, error: nil)
+                } else {
+                    peripheral.setNotifyValue(true, for: notify)
+                }
             } else {
-                append(L("⚠️ Không thấy kênh notify \(ids.notify)", "⚠️ Notify characteristic \(ids.notify) not found"))
+                append(L("⚠️ Không thấy kênh notify \(ids.notify)", "⚠️ Notify characteristic \(ids.notify) not found", "找不到通知特征 \(ids.notify)"))
             }
         }
     }
@@ -1161,38 +1173,38 @@ extension VespaBLE: CBPeripheralDelegate {
         MainActor.assumeIsolated {
             guard peripheral == self.peripheral, !pmp3Failed else { return }
             append("NOTIFY char=\(characteristic.uuid) enabled=\(notifying) error=\(msg ?? "none")")
-            if let msg { failPMP3("Notify subscription: \(msg)"); append(L("Lỗi bật notify: \(msg)", "Notify error: \(msg)")); return }
+            if let msg { failPMP3("Notify subscription: \(msg)"); append(L("Lỗi bật notify: \(msg)", "Notify error: \(msg)", "订阅通知失败：\(msg)")); return }
             guard notifying else {
                 failPMP3("PMP3 notification subscription disabled")
                 return
             }
             if linkProtocol == .cobo, characteristic.uuid == CBUUID(string: Cobo.notifyCharacteristicUUID) {
-                append(L("Link lấy khoá: đã bật notify — chờ xe gửi thử thách", "Key link: notify on — waiting for the challenge"))
+                append(L("Link lấy khoá: đã bật notify — chờ xe gửi thử thách", "Key link: notify on — waiting for the challenge", "密钥通道已订阅通知，正在等待质询"))
                 return
             }
             guard characteristic.uuid == CBUUID(string: PMP3.notifyCharacteristicUUID) else { return }
-            let storedData = UserDefaults.standard.data(forKey: Keys.pairing(id))
-            let stored = storedData.flatMap { try? JSONDecoder().decode(PMP3Pairing.self, from: $0) }
-            // Never replace an unreadable saved identity with a new random client.
-            if storedData != nil && stored == nil {
-                failPMP3("Saved pairing could not be decoded; record retained, no replacement identity generated")
+            guard session == nil else { return }
+            let stored: PMP3Pairing?
+            do { stored = try PMP3PairingStore.load(id) }
+            catch {
+                failPMP3(L("Không đọc được ghép đôi", "Cannot read saved pairing", "无法读取已保存的配对记录") + " (\((error as NSError).code))")
                 return
             }
-            let savedRecords = UserDefaults.standard.dictionaryRepresentation().filter { $0.key.hasPrefix("vespaPairing.") }
-            let keyedRecords = savedRecords.values.compactMap { $0 as? Data }
-                .compactMap { try? JSONDecoder().decode(PMP3Pairing.self, from: $0) }
-                .filter { $0.key?.count == 8 }.count
-            append("PMP3 pairing load: recordPresent=\(stored != nil) keyPresent=\(stored?.key?.count == 8) savedRecords=\(savedRecords.count) keyedRecords=\(keyedRecords); no cross-device credential fallback")
+            append("PMP3 pairing load: recordPresent=\(stored != nil) keyPresent=\(stored?.key?.count == 8)")
             pairing = stored
             if let stored { logSecrets.insert(stored.deviceID) }
             if let key = stored?.key { logSecrets.insert(key) }
             let s = PMP3Session(pairing: stored, phoneName: UIDevice.current.name)
             session = s
-            append(L("Notify 2A5A bật — MTU ghi tối đa \(peripheral.maximumWriteValueLength(for: .withResponse)) byte — bắt đầu bắt tay", "Notify 2A5A on — max write \(peripheral.maximumWriteValueLength(for: .withResponse)) bytes — starting handshake"))
+            append(L("Notify 2A5A bật — MTU ghi tối đa \(peripheral.maximumWriteValueLength(for: .withResponse)) byte — bắt đầu bắt tay", "Notify 2A5A on — max write \(peripheral.maximumWriteValueLength(for: .withResponse)) bytes — starting handshake", "已订阅 2A5A，单次最多可写 \(peripheral.maximumWriteValueLength(for: .withResponse)) 字节，开始握手"))
             handshakeDeadline?.cancel()
             handshakeDeadline = Task { [weak self] in
                 do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
-                self?.failPMP3("Handshake deadline (30s diagnostic policy, not a protocol field)")
+                guard let self, self.session === s else { return }
+                let reason = s.pairing.key == nil
+                    ? L("Chưa nhận yêu cầu ghép đôi từ xe", "No pairing request received from the scooter", "仪表尚未发起首次配对，本机没有此车的配对密钥。请按首次配对流程进入仪表配对模式。")
+                    : L("Hết thời gian xác thực", "Authentication timed out", "已保存此车配对记录，本次认证超时。")
+                if let failure = s.authenticationTimedOut(reason) { self.apply(failure) }
             }
             append("PMP3 identity=name ASCII <=20 bytes, no NUL/padding (format unverified); firmware unknown until exchange")
             apply(s.start())
@@ -1206,7 +1218,6 @@ extension VespaBLE: CBPeripheralDelegate {
             guard peripheral == self.peripheral, !pmp3Failed else { return }
             if characteristic.service?.uuid == CBUUID(string: "180A") {
                 guard deviceInfoReads.first?.uuid == characteristic.uuid else { return }
-                deviceInfoDeadline?.cancel()
                 let value = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .controlCharacters)
                 deviceInformation[uuid.uuidString] = error == nil && !value.isEmpty ? value : "unavailable"
                 append("DIS char=\(uuid) len=\(bytes.count) text=\(value) hex=\(Hex.encode(bytes)) error=\(error?.localizedDescription ?? "none")")
@@ -1270,7 +1281,7 @@ extension VespaBLE: CBPeripheralManagerDelegate {
             guard let indicate else { return }
             coboIndicateChar = indicate
             coboServiceAdded = true
-            append(L("Khôi phục dịch vụ Cobo sau khi iOS mở lại app", "Cobo service restored after iOS relaunched the app"))
+            append(L("Khôi phục dịch vụ Cobo sau khi iOS mở lại app", "Cobo service restored after iOS relaunched the app", "iOS 重新启动 App 后已恢复 Cobo 服务"))
         }
     }
 
@@ -1291,9 +1302,9 @@ extension VespaBLE: CBPeripheralManagerDelegate {
         MainActor.assumeIsolated {
             if let msg {
                 coboServiceAdded = false
-                append(L("⚠️ Không đăng ký được dịch vụ Cobo trên iPhone: \(msg)", "⚠️ Couldn't register the Cobo service on the iPhone: \(msg)"))
+                append(L("⚠️ Không đăng ký được dịch vụ Cobo trên iPhone: \(msg)", "⚠️ Couldn't register the Cobo service on the iPhone: \(msg)", "无法在 iPhone 上注册 Cobo 服务：\(msg)"))
             } else {
-                append(L("Đã đăng ký dịch vụ Cobo trên iPhone (chế độ máy chủ)", "Cobo service registered on the iPhone (server mode)"))
+                append(L("Đã đăng ký dịch vụ Cobo trên iPhone (chế độ máy chủ)", "Cobo service registered on the iPhone (server mode)", "已在 iPhone 注册 Cobo 服务（外设模式）"))
             }
         }
     }
@@ -1301,7 +1312,7 @@ extension VespaBLE: CBPeripheralManagerDelegate {
     nonisolated func peripheralManagerDidStartAdvertising(_ peripheral: CBPeripheralManager, error: Error?) {
         let msg = error?.localizedDescription
         MainActor.assumeIsolated {
-            append(msg.map { L("⚠️ Lỗi phát quảng bá: \($0)", "⚠️ Advertising error: \($0)") } ?? L("Đang phát quảng bá dịch vụ Cobo", "Advertising the Cobo service"))
+            append(msg.map { L("⚠️ Lỗi phát quảng bá: \($0)", "⚠️ Advertising error: \($0)", "蓝牙广播错误：\($0)") } ?? L("Đang phát quảng bá dịch vụ Cobo", "Advertising the Cobo service", "正在广播 Cobo 服务"))
         }
     }
 
@@ -1322,8 +1333,8 @@ extension VespaBLE: CBPeripheralManagerDelegate {
             peakCoolantC = nil
             if server == nil { server = CoboServerSession(answer: coboAnswer) }
             if state != .ready { state = .handshaking }
-            append(L("Xe đã kết nối vào iPhone (link dữ liệu) — gói tối đa \(maxLen) byte", "Scooter connected to the iPhone (data link) — max packet \(maxLen) bytes"))
-            if maxLen < 128 { append(L("⚠️ Gói tối đa < 128 byte — gói 0x28 (128 byte) sẽ không gửi được", "⚠️ Max packet < 128 bytes — the 0x28 packet (128 bytes) won't fit")) }
+            append(L("Xe đã kết nối vào iPhone (link dữ liệu) — gói tối đa \(maxLen) byte", "Scooter connected to the iPhone (data link) — max packet \(maxLen) bytes", "车辆已回连 iPhone，数据包上限为 \(maxLen) 字节"))
+            if maxLen < 128 { append(L("⚠️ Gói tối đa < 128 byte — gói 0x28 (128 byte) sẽ không gửi được", "⚠️ Max packet < 128 bytes — the 0x28 packet (128 bytes) won't fit", "数据包上限小于 128 字节，无法发送 128 字节的 0x28 报文")) }
             pumpIndications()
             serverWatchdog = Task { [weak self] in await self?.watchInit() }
         }
@@ -1354,15 +1365,15 @@ extension VespaBLE: CBPeripheralManagerDelegate {
                 } else if server.proceedWithoutInit() {
                     // The scooter keeps the link and shows dash packets even so (issue #6): navigate anyway.
                     append(L("⚠️ Xe không hoàn tất khởi tạo nhưng vẫn giữ link — vẫn gửi dẫn đường (không có thông số động cơ)",
-                             "⚠️ Scooter didn't finish the init but kept the link — sending navigation anyway (no engine data)"))
+                             "⚠️ Scooter didn't finish the init but kept the link — sending navigation anyway (no engine data)", "车辆未完成初始化，仍保持连接。将继续发送导航，暂无发动机数据。"))
                     handle(.ready)
                 } else {
-                    append(L("⚠️ Xe dừng giữa chừng khi khởi tạo (\(server.stage)) — tắt/bật chìa khoá xe rồi thử lại", "⚠️ Scooter stopped during init (\(server.stage)) — cycle the ignition and try again"))
+                    append(L("⚠️ Xe dừng giữa chừng khi khởi tạo (\(server.stage)) — tắt/bật chìa khoá xe rồi thử lại", "⚠️ Scooter stopped during init (\(server.stage)) — cycle the ignition and try again", "车辆初始化停在 \(server.stage)，请重新给仪表通电后再试"))
                 }
                 return
             }
             append(L("↻ Xe chưa trả lời sau 2 s — gửi lại bước khởi tạo (lần \(server.initRetries)/\(CoboServerSession.maxInitRetries))",
-                     "↻ No answer from the scooter after 2 s — resending the init step (\(server.initRetries)/\(CoboServerSession.maxInitRetries))"))
+                     "↻ No answer from the scooter after 2 s — resending the init step (\(server.initRetries)/\(CoboServerSession.maxInitRetries))", "车辆 2 秒内未应答，重发初始化步骤（\(server.initRetries)/\(CoboServerSession.maxInitRetries)）"))
             for frame in again { indicate(frame) }
         }
     }
@@ -1374,7 +1385,7 @@ extension VespaBLE: CBPeripheralManagerDelegate {
     /// dash packets only (`proceedWithoutInit`).
     private func resetStalledDataLink(_ id: UUID) {
         append(L("↻ Xe kẹt khởi tạo — mở link lấy khoá để xe tự ngắt link cũ, rồi làm lại từ đầu",
-                 "↻ Init stalled — opening a key link so the scooter drops the stalled link, then starting over"))
+                 "↻ Init stalled — opening a key link so the scooter drops the stalled link, then starting over", "初始化停滞，正在重新建立密钥通道以恢复连接"))
         endServerLink(reconnect: false)
         connect(id)
         stallResetting = true
@@ -1383,7 +1394,7 @@ extension VespaBLE: CBPeripheralManagerDelegate {
             try? await Task.sleep(nanoseconds: 15_000_000_000)
             guard let self, !Task.isCancelled, self.stallResetting, !self.awaitingScooter, self.server == nil else { return }
             // The scooter kept the key link open without a challenge: close it, the reconnect starts over.
-            self.append(L("⚠️ Xe chưa ngắt sau 15 s — đóng link lấy khoá và thử lại", "⚠️ Scooter still connected after 15 s — closing the key link and retrying"))
+            self.append(L("⚠️ Xe chưa ngắt sau 15 s — đóng link lấy khoá và thử lại", "⚠️ Scooter still connected after 15 s — closing the key link and retrying", "车辆 15 秒后仍保持连接，正在关闭密钥通道后重试"))
             if let p = self.peripheral { self.central?.cancelPeripheralConnection(p) }
         }
     }
@@ -1399,7 +1410,7 @@ extension VespaBLE: CBPeripheralManagerDelegate {
         let isCobo = characteristic.uuid == CBUUID(string: Cobo.notifyCharacteristicUUID)
         MainActor.assumeIsolated {
             guard isCobo else { return }
-            append(L("Xe đã ngắt link dữ liệu — làm lại từ link lấy khoá", "Scooter dropped the data link — starting again from the key link"))
+            append(L("Xe đã ngắt link dữ liệu — làm lại từ link lấy khoá", "Scooter dropped the data link — starting again from the key link", "车辆已断开数据通道，正在重新连接密钥通道"))
             endServerLink(reconnect: true)
         }
     }

@@ -180,6 +180,12 @@ public final class PMP3Session {
         return out
     }
 
+    /// Authentication and dashboard activation have separate lifetimes.
+    public func authenticationTimedOut(_ reason: String) -> Output? {
+        guard !isAuthenticated, phase != .idle, phase != .failed else { return nil }
+        return fail(reason)
+    }
+
     /// Transport timeout/error ends an attempt without altering the saved candidate key.
     public func abort(_ reason: String) -> Output { fail(reason) }
 

@@ -27,7 +27,7 @@ struct SavedPlace: Codable, Equatable, Identifiable {
     }
 
     init(_ item: MKMapItem) {
-        self.init(name: item.name ?? L("Điểm đến", "Destination"),
+        self.init(name: item.name ?? L("Điểm đến", "Destination", "目的地"),
                   subtitle: item.placemark.title,
                   coordinate: item.placemark.coordinate)
     }

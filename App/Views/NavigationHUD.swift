@@ -16,7 +16,7 @@ struct ManeuverCard: View {
                     .font(.system(size: 46, weight: .bold))
                     .frame(width: 64, height: 64)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(state.hasArrived ? L("Đã đến", "Arrived") : DistanceFormatter.text(state.distanceToManeuver, language: appLanguage))
+                    Text(state.hasArrived ? L("Đã đến", "Arrived", "已到达") : DistanceFormatter.text(state.distanceToManeuver, language: appLanguage))
                         .font(.system(size: 36, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .contentTransition(.numericText())
@@ -32,7 +32,7 @@ struct ManeuverCard: View {
                 }
             }
             if state.isOffRoute {
-                Label(L("Lệch tuyến — đang tìm đường mới", "Off route — finding a new route"), systemImage: "exclamationmark.triangle.fill")
+                Label(L("Lệch tuyến — đang tìm đường mới", "Off route — finding a new route", "已偏离路线，正在重新规划"), systemImage: "exclamationmark.triangle.fill")
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.yellow)
             }
@@ -40,7 +40,7 @@ struct ManeuverCard: View {
                 Text(note).font(.caption).opacity(0.8)
             }
             if onScooter {
-                Label(L("Đang hiện trên màn hình xe", "Showing on the scooter TFT"), systemImage: "checkmark.circle.fill")
+                Label(L("Đang hiện trên màn hình xe", "Showing on the scooter TFT", "正在车辆仪表显示"), systemImage: "checkmark.circle.fill")
                     .font(.caption.weight(.semibold))
                     .opacity(0.75)
             }
@@ -69,9 +69,9 @@ struct SpeedLimitSign: View {
                 .background(speeding ? Color.red : Color.white, in: Circle())
                 .overlay(Circle().stroke(.red, lineWidth: 5))
             if estimated {
-                Text(L("ước tính", "est.")).font(.caption2).opacity(0.7)
+                Text(L("ước tính", "est.", "估算")).font(.caption2).opacity(0.7)
             }
         }
-        .accessibilityLabel(L("Giới hạn tốc độ \(kmh) km/h\(estimated ? ", ước tính" : "")", "Speed limit \(kmh) km/h\(estimated ? ", estimated" : "")"))
+        .accessibilityLabel(L("Giới hạn tốc độ \(kmh) km/h\(estimated ? ", ước tính" : "")", "Speed limit \(kmh) km/h\(estimated ? ", estimated" : "")", "限速 \(kmh) 公里/小时\(estimated ? ", estimated" : "")"))
     }
 }

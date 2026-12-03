@@ -49,6 +49,12 @@ final class LanguageTests: XCTestCase {
         XCTAssertNotNil(String(decoding: payload, as: UTF8.self).range(of: "REROUTING", options: .caseInsensitive))
     }
 
+    func testChineseNavigationAndMaintenance() {
+        XCTAssertEqual(InstructionFormatter.text(for: .left, street: "乐山路", language: .zhHans), "左转进入乐山路")
+        XCTAssertEqual(MaintenanceItem.defaults[0].displayName(.zhHans), "发动机机油")
+        XCTAssertEqual(RoutingError.noRoute.message(.zhHans), "未找到可用路线。")
+    }
+
     func testMaintenanceEnglishNames() {
         let oil = MaintenanceItem.defaults[0]
         XCTAssertEqual(oil.displayName(.en), "Engine oil")

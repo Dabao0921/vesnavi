@@ -59,12 +59,18 @@ public struct MaintenanceItem: Codable, Equatable, Identifiable, Sendable {
     ]
 
     public func displayName(_ language: Language) -> String {
-        language == .en ? Self.english[id]?.name ?? name : name
+        if language == .zhHans {
+            let names = ["engineOil": "发动机机油", "gearOil": "齿轮油", "airFilter": "空气滤芯",
+                         "sparkPlug": "火花塞", "brakePads": "刹车片检查", "belt": "传动皮带和普利珠",
+                         "coolant": "冷却液", "brakeFluid": "制动液"]
+            return names[id] ?? name
+        }
+        return language == .en ? Self.english[id]?.name ?? name : name
     }
 
     /// TFT pop-up line (ASCII, upper-cased when sent).
     public func popupText(_ language: Language) -> String {
-        language == .en ? Self.english[id]?.tft ?? tftText : tftText
+        language != .vi ? Self.english[id]?.tft ?? tftText : tftText
     }
 }
 

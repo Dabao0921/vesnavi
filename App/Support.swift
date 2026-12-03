@@ -33,8 +33,8 @@ enum DurationFormatter {
     /// "8 phút", "1 giờ 05 phút" / "8 min", "1 h 05 min"
     static func text(_ seconds: Double) -> String {
         let minutes = max(1, Int((seconds / 60).rounded()))
-        if minutes < 60 { return "\(minutes) \(L("phút", "min"))" }
-        return String(format: "%d \(L("giờ", "h")) %02d \(L("phút", "min"))", minutes / 60, minutes % 60)
+        if minutes < 60 { return "\(minutes) \(L("phút", "min", "分钟"))" }
+        return String(format: "%d \(L("giờ", "h", "小时")) %02d \(L("phút", "min", "分钟"))", minutes / 60, minutes % 60)
     }
 }
 

@@ -78,11 +78,11 @@ final class SpeedLimitService {
             if let result {
                 if result.kmh != self.current?.kmh || result.estimated != self.current?.estimated {
                     self.onLog?(L("Giới hạn tốc độ: \(result.kmh) km/h\(result.estimated ? " (ước tính)" : "")",
-                                  "Speed limit: \(result.kmh) km/h\(result.estimated ? " (estimated)" : "")"))
+                                  "Speed limit: \(result.kmh) km/h\(result.estimated ? " (estimated)" : "")", "限速 \(result.kmh) 公里/小时\(result.estimated ? " (estimated)" : "")"))
                 }
                 self.current = result
             } else {
-                self.onLog?(L("⚠️ Không tra được giới hạn tốc độ: \(problem)", "⚠️ No speed limit: \(problem)"))
+                self.onLog?(L("⚠️ Không tra được giới hạn tốc độ: \(problem)", "⚠️ No speed limit: \(problem)", "暂无限速信息：\(problem)"))
                 // Keep the previous value when the lookup failed (no network): limits rarely change.
                 if streetChanged { self.current = nil }
             }
@@ -110,12 +110,12 @@ final class SpeedLimitService {
                 continue
             }
             guard let ways = try? SpeedLimitResolver.parseOverpass(reply.0) else {
-                problems.append("\(host): " + L("dữ liệu lạ", "unreadable reply"))
+                problems.append("\(host): " + L("dữ liệu lạ", "unreadable reply", "无法读取响应"))
                 continue
             }
             if let r = SpeedLimitResolver.resolve(ways, street: street, vietnamDefaults: vietnamDefaults) { return (r, "") }
             return (nil, L("không có đường xe máy trong \(ways.count) đường quanh 20 m, hoặc đường không ghi tốc độ",
-                           "no rideable road among \(ways.count) ways within 20 m, or no tagged limit"))
+                           "no rideable road among \(ways.count) ways within 20 m, or no tagged limit", "20 米内的 \(ways.count) 条道路中没有可通行道路或限速标记"))
         }
         return (nil, problems.joined(separator: "; "))
     }

@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "VesNavi";
+"NSBluetoothAlwaysUsageDescription" = "VesNavi 使用蓝牙连接 Vespa 仪表，显示转向提示。";
+"NSLocationWhenInUseUsageDescription" = "VesNavi 使用当前位置规划路线，并将转向提示发送至仪表。";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "锁屏后继续使用位置，以便导航并记录停车地点。";

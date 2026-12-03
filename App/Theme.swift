@@ -64,14 +64,14 @@ struct ScooterStatusPill: View {
     private var label: String {
         switch ble.state {
         case .ready:
-            if let t = ble.telemetry, let c = t.coolantC, t.engineRunning { return L("Đã kết nối · \(c)°C", "Connected · \(c)°C") }
-            return L("Đã kết nối", "Connected")
-        case .idle: return L("Chưa kết nối xe", "Scooter not connected")
-        case .scanning, .connecting: return L("Đang tìm xe…", "Looking for the scooter…")
-        case .discovering, .handshaking, .waitingForScooter: return L("Đang kết nối…", "Connecting…")
-        case .off: return L("Bluetooth tắt", "Bluetooth off")
-        case .unauthorized: return L("Cần quyền Bluetooth", "Bluetooth permission needed")
-        case .unknownService: return L("Xe không hỗ trợ", "Scooter not supported")
+            if let t = ble.telemetry, let c = t.coolantC, t.engineRunning { return L("Đã kết nối · \(c)°C", "Connected · \(c)°C", "已连接 · \(c)°C") }
+            return L("Đã kết nối", "Connected", "已连接")
+        case .idle: return L("Chưa kết nối xe", "Scooter not connected", "车辆未连接")
+        case .scanning, .connecting: return L("Đang tìm xe…", "Looking for the scooter…", "正在查找车辆…")
+        case .discovering, .handshaking, .waitingForScooter: return L("Đang kết nối…", "Connecting…", "正在连接…")
+        case .off: return L("Bluetooth tắt", "Bluetooth off", "蓝牙已关闭")
+        case .unauthorized: return L("Cần quyền Bluetooth", "Bluetooth permission needed", "需要蓝牙权限")
+        case .unknownService: return L("Xe không hỗ trợ", "Scooter not supported", "暂不支持此车")
         }
     }
 }

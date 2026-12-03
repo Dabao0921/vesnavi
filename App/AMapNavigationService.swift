@@ -50,18 +50,18 @@ final class AMapNavigationService {
         guard hasConsent, !isReady else { return }
         errorMessage = nil
         guard apiKey.count == 32, apiKey.allSatisfy(\.isHexDigit) else {
-            errorMessage = L("Cần AMap iOS SDK Key hợp lệ.", "A valid Amap iOS SDK Key is required.")
+            errorMessage = L("Cần AMap iOS SDK Key hợp lệ.", "A valid Amap iOS SDK Key is required.", "请输入有效的高德 iOS SDK Key。")
             return
         }
         if UserDefaults.standard.string(forKey: "amapUserKey") == nil,
            let expected = privateConfiguration["ExpectedBundleIdentifier"], !expected.isEmpty,
            expected.caseInsensitiveCompare(bundleIdentifier) != .orderedSame {
             errorMessage = L("Bundle ID sau ký không khớp Key: \(bundleIdentifier)",
-                             "The installed Bundle ID does not match this Key: \(bundleIdentifier)")
+                             "The installed Bundle ID does not match this Key: \(bundleIdentifier)", "当前安装的 App 标识与 Key 不匹配：\(bundleIdentifier)")
             return
         }
         guard let native = VNAMapBridge(apiKey: apiKey) else {
-            errorMessage = L("Không khởi tạo được SDK AMap.", "Could not initialize the Amap SDK.")
+            errorMessage = L("Không khởi tạo được SDK AMap.", "Could not initialize the Amap SDK.", "高德 SDK 初始化失败。")
             return
         }
         bridge = native
@@ -129,6 +129,6 @@ final class AMapNavigationService {
     func clearError() { errorMessage = nil }
     private var unavailableError: NSError {
         NSError(domain: "VesNavi.AMap", code: -1, userInfo: [NSLocalizedDescriptionKey:
-            L("AMap chưa sẵn sàng. Kiểm tra Key và quyền riêng tư.", "Amap is not ready. Check the Key and privacy consent.")])
+            L("AMap chưa sẵn sàng. Kiểm tra Key và quyền riêng tư.", "Amap is not ready. Check the Key and privacy consent.", "高德尚未就绪，请检查 Key 和隐私授权。")])
     }
 }

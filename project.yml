@@ -103,6 +103,7 @@ targets:
     deploymentTarget: "13.0"
     sources:
       - App/AMapGuidance.swift
+      - App/PMP3PairingStore.swift
       - App/AppleRouteGeometry.swift
       - App/MapDisplayProjection.swift
       - NativeTests

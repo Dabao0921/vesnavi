@@ -50,6 +50,29 @@ final class PMP3PairingRegressionTests: XCTestCase {
         XCTAssertEqual(proof.writes, [[0,1] + PMP3.authResponse(key: restored.key!, challenge: [0x11,0x22,0x33,0x44])])
     }
 
+    func testIgnitionCycleRequiresFreshAcceptanceAndCanWaitForDashboard() throws {
+        let old = paired()
+        _ = old.handle([0x45, 0, 0, 0, 0])
+        let saved = try JSONDecoder().decode(PMP3Pairing.self, from: JSONEncoder().encode(old.pairing))
+        let next = session(saved)
+        XCTAssertEqual(next.start().writes, [saved.deviceID])
+        _ = next.handle(on)
+        XCTAssertFalse(next.canSendNavigation)
+        _ = next.handle([0x45, 0, 0, 0, 0])
+        submitted(next, [0, 0, 1, 2, 3, 4])
+        _ = next.handle([0, 0, 0, 0x4F])
+        XCTAssertTrue(next.isAuthenticated)
+        XCTAssertFalse(next.canSendNavigation)
+        XCTAssertNil(next.authenticationTimedOut("expired"))
+        _ = next.handle(on)
+        XCTAssertTrue(next.canSendNavigation)
+        let incomplete = session(saved)
+        _ = incomplete.start()
+        XCTAssertEqual(incomplete.authenticationTimedOut("expired")?.events, [.failed("expired")])
+        _ = incomplete.handle(on)
+        XCTAssertFalse(incomplete.canSendNavigation)
+    }
+
     func testRecordedPreExchangeStatusForTwoIdentities() {
         // Actual frame lengths, synthetic IDs. No proof/key was submitted.
         for millis in [UInt64(1), UInt64(2)] {
