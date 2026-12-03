@@ -68,6 +68,7 @@ struct ScooterStatusPill: View {
             return L("Đã kết nối", "Connected", "已连接")
         case .idle: return L("Chưa kết nối xe", "Scooter not connected", "车辆未连接")
         case .scanning, .connecting: return L("Đang tìm xe…", "Looking for the scooter…", "正在查找车辆…")
+        case .waitingForDashboard: return ble.state.title
         case .discovering, .handshaking, .waitingForScooter: return L("Đang kết nối…", "Connecting…", "正在连接…")
         case .off: return L("Bluetooth tắt", "Bluetooth off", "蓝牙已关闭")
         case .unauthorized: return L("Cần quyền Bluetooth", "Bluetooth permission needed", "需要蓝牙权限")

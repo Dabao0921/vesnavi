@@ -82,7 +82,7 @@ struct ContentView: View {
             SafetyNoticeView { safetyNoticeAccepted = true }
         }
         .alert(L("Có lỗi", "Error", "错误"), isPresented: errorBinding) {
-            Button("OK", role: .cancel) {}
+            Button(L("OK", "OK", "确定"), role: .cancel) {}
         } message: {
             Text(model.errorMessage ?? "")
         }

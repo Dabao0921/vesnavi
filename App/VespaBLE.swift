@@ -13,7 +13,7 @@ import NavCore
 @Observable
 final class VespaBLE: NSObject, DashboardSink {
     enum LinkState {
-        case off, unauthorized, idle, scanning, connecting, discovering, handshaking, waitingForScooter, ready,
+        case off, unauthorized, idle, scanning, connecting, discovering, handshaking, waitingForDashboard, waitingForScooter, ready,
              unknownService
 
         var title: String {
@@ -25,6 +25,7 @@ final class VespaBLE: NSObject, DashboardSink {
             case .connecting: return L("Đang kết nối…", "Connecting…", "正在连接…")
             case .discovering: return L("Đang đọc dịch vụ…", "Reading services…", "正在读取服务…")
             case .handshaking: return L("Đang bắt tay…", "Handshaking…", "正在握手…")
+            case .waitingForDashboard: return L("Đã xác thực · chờ màn hình", "Authenticated · waiting for dashboard", "认证通过，等待仪表就绪")
             case .waitingForScooter: return L("Chờ xe kết nối vào iPhone…", "Waiting for the scooter…", "正在等待车辆…")
             case .ready: return L("✅ Sẵn sàng", "✅ Ready", "已就绪")
             case .unknownService: return L("⚠️ Không nhận ra dịch vụ Bluetooth của xe", "⚠️ Unknown scooter Bluetooth service", "未知的车辆蓝牙服务")
@@ -135,7 +136,7 @@ final class VespaBLE: NSObject, DashboardSink {
     var isReady: Bool {
         linkProtocol == .pmp3 ? pmp3Ready && pmp3Authenticated && pairing?.key?.count == 8 : state == .ready
     }
-    var isConnected: Bool { [.discovering, .handshaking, .waitingForScooter, .ready, .unknownService].contains(state) }
+    var isConnected: Bool { [.discovering, .handshaking, .waitingForDashboard, .waitingForScooter, .ready, .unknownService].contains(state) }
 
     // Central side (PMP3 link, or the Cobo key link).
     @ObservationIgnored private var central: CBCentralManager?
@@ -455,7 +456,7 @@ final class VespaBLE: NSObject, DashboardSink {
             }
         }
         if linkProtocol == .pmp3 && bytes.count > p.maximumWriteValueLength(for: .withResponse) {
-            failPMP3("Write exceeds negotiated GATT limit: \(bytes.count)")
+            failPMP3(L("Quá giới hạn GATT: \(bytes.count)", "Write exceeds negotiated GATT limit: \(bytes.count)", "写入数据超过 GATT 上限：\(bytes.count) 字节"))
             return
         }
         writeInFlight = true
@@ -495,6 +496,10 @@ final class VespaBLE: NSObject, DashboardSink {
         resetCentralLink()
         pmp3Phase = .failed
         pmp3Failure = reason
+        if appLanguage == .zhHans {
+            let terms = Bundle.main.url(forResource: "zh-Hans", withExtension: "lproj").flatMap(Bundle.init(url:))
+            pmp3Failure = terms?.localizedString(forKey: reason, value: reason, table: "PMP3") ?? reason
+        }
         state = .idle
         if let p = peripheral { central?.cancelPeripheralConnection(p) }
     }
@@ -519,6 +524,7 @@ final class VespaBLE: NSObject, DashboardSink {
         case .failed(let reason):
             failPMP3(reason)
         case .authenticated:
+            state = .waitingForDashboard
             handshakeDeadline?.cancel()
             handshakeDeadline = nil
             if let info = pendingDeviceInfo {
@@ -527,7 +533,7 @@ final class VespaBLE: NSObject, DashboardSink {
             }
             append(L("✅ Xe chấp nhận thiết bị", "✅ Scooter accepted the phone", "车辆已接受此手机"))
         case .ready(let ready):
-            state = ready ? .ready : .handshaking
+            state = ready ? .ready : (pmp3Authenticated ? .waitingForDashboard : .handshaking)
             append(ready ? L("✅ Được phép gửi dẫn đường PMP3", "✅ PMP3 navigation TX permitted", "PMP3 已允许发送导航") : L("Chưa xác nhận điều kiện gửi PMP3", "PMP3 TX conditions not confirmed", "PMP3 导航发送条件尚未满足"))
             if ready {
                 if pmp3KeepAlive == nil { startPMP3KeepAlive() }
@@ -1057,7 +1063,7 @@ extension VespaBLE: CBCentralManagerDelegate {
             pmp3BLEConnected = false
             if linkProtocol == .pmp3, session?.isAuthenticated != true, !userDisconnected {
                 pmp3Failed = true
-                if pmp3Failure == nil { pmp3Failure = "Disconnected before authentication: \(msg)" }
+                if pmp3Failure == nil { pmp3Failure = L("Ngắt trước xác thực: \(msg)", "Disconnected before authentication: \(msg)", "认证完成前连接已断开：\(msg)") }
                 append("PMP3 disconnected before authentication; automatic retry suspended")
             }
             if linkProtocol == .pmp3, session?.isAuthenticated == true, !pmp3Failed {
@@ -1173,7 +1179,7 @@ extension VespaBLE: CBPeripheralDelegate {
         MainActor.assumeIsolated {
             guard peripheral == self.peripheral, !pmp3Failed else { return }
             append("NOTIFY char=\(characteristic.uuid) enabled=\(notifying) error=\(msg ?? "none")")
-            if let msg { failPMP3("Notify subscription: \(msg)"); append(L("Lỗi bật notify: \(msg)", "Notify error: \(msg)", "订阅通知失败：\(msg)")); return }
+            if let msg { failPMP3(L("Lỗi bật notify: \(msg)", "Notify subscription: \(msg)", "订阅通知失败：\(msg)")); append(L("Lỗi bật notify: \(msg)", "Notify error: \(msg)", "订阅通知失败：\(msg)")); return }
             guard notifying else {
                 failPMP3("PMP3 notification subscription disabled")
                 return
@@ -1191,6 +1197,10 @@ extension VespaBLE: CBPeripheralDelegate {
                 return
             }
             append("PMP3 pairing load: recordPresent=\(stored != nil) keyPresent=\(stored?.key?.count == 8)")
+            if stored == nil, !UIApplication.shared.isProtectedDataAvailable {
+                failPMP3(L("Mở khoá iPhone để đọc ghép đôi", "Unlock the iPhone to read pairing", "请解锁 iPhone 后重连，以读取本机配对记录。"))
+                return
+            }
             pairing = stored
             if let stored { logSecrets.insert(stored.deviceID) }
             if let key = stored?.key { logSecrets.insert(key) }
@@ -1225,7 +1235,7 @@ extension VespaBLE: CBPeripheralDelegate {
                 readNextDeviceInfo()
                 return
             }
-            if let error { failPMP3("Notify read: \(error.localizedDescription)"); return }
+            if let error { failPMP3(L("Lỗi đọc: \(error.localizedDescription)", "Notify read: \(error.localizedDescription)", "读取通知失败：\(error.localizedDescription)")); return }
             append("RX char=\(uuid) len=\(bytes.count) phase=\(session?.phase.rawValue ?? "-") \(Hex.encode(bytes))")
             if uuid == CBUUID(string: Cobo.notifyCharacteristicUUID), let keyFetch {
                 handle(keyFetch.handle(bytes))
@@ -1243,7 +1253,7 @@ extension VespaBLE: CBPeripheralDelegate {
             append("WRITE_CALLBACK char=\(characteristic.uuid) len=\(inFlightLength) elapsedMs=\(elapsed) error=\(msg ?? "none")")
             guard characteristic.uuid == writeChar?.uuid else { return }
             if linkProtocol == .pmp3 {
-                pmp3LastWrite = "\(inFlightLength) bytes · \(msg ?? "GATT accepted")"
+                pmp3LastWrite = L("\(inFlightLength) byte · \(msg ?? "GATT OK")", "\(inFlightLength) bytes · \(msg ?? "GATT accepted")", "\(inFlightLength) 字节 · \(msg ?? "GATT 写入成功")")
                 if msg == nil, inFlightBytes.starts(with: PMP3.dashHeader + [PMP3.dashTag]) {
                     pmp3NavigationWrites += 1
                     pmp3NavigationActive = isReady && lastDash != nil
@@ -1251,7 +1261,7 @@ extension VespaBLE: CBPeripheralDelegate {
             }
             writeDeadline?.cancel()
             writeStarted = nil
-            if let msg, linkProtocol == .pmp3 { failPMP3("GATT write: \(msg)"); return }
+            if let msg, linkProtocol == .pmp3 { failPMP3(L("Lỗi ghi GATT: \(msg)", "GATT write: \(msg)", "GATT 写入失败：\(msg)")); return }
             writeInFlight = false
             pump()
         }

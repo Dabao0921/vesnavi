@@ -1,0 +1,17 @@
+"Invalid persisted pairing length; no identity sent" = "配对记录长度无效，未发送设备身份。";
+"Identity request after acceptance" = "认证完成后仪表再次请求设备身份。";
+"Pairing request after acceptance" = "认证完成后仪表再次请求配对。";
+"Invalid generated pairing key" = "新生成的配对密钥无效。";
+"Challenge without stored key; no new-pairing request received" = "仪表要求验证已有配对，本机缺少此车密钥。请让仪表进入首次配对模式。";
+"Challenge after acceptance" = "认证通过后收到新的认证请求。";
+"Truncated auth result" = "认证结果报文不完整。";
+"Authentication rejected (all-zero 0001 result)" = "仪表拒绝本次认证。";
+"Truncated dashboard status" = "仪表状态报文不完整。";
+"Truncated variant response" = "型号应答不完整。";
+"Truncated firmware response" = "固件应答不完整。";
+"Truncated hardware response" = "硬件应答不完整。";
+"Missing peripheral identity" = "缺少蓝牙设备标识。";
+"GATT write callback timeout (10s)" = "等待 GATT 写入回调超时（10 秒）。";
+"2A56 missing write-with-response property" = "2A56 特征不支持带响应写入。";
+"Notify subscription callback timeout (30s)" = "等待蓝牙通知订阅回调超时（30 秒）。";
+"PMP3 notification subscription disabled" = "PMP3 通知订阅已关闭。";

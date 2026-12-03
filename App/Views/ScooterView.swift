@@ -87,7 +87,7 @@ struct ScooterView: View {
                 .frame(width: 56, height: 56)
                 .background(ble.isReady ? Theme.accent : Color.gray, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text("Vespa GTS").font(.headline)
+                Text(ble.connectedName ?? L("Xe Vespa", "Vespa scooter", "Vespa 车辆")).font(.headline)
                 Text(ble.state.title).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()

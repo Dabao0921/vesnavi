@@ -27,7 +27,7 @@ struct AMapContentView: View {
             }
         }
         .alert(L("Có lỗi", "Error", "错误"), isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
-            Button("OK", role: .cancel) { model.errorMessage = nil }
+            Button(L("OK", "OK", "确定"), role: .cancel) { model.errorMessage = nil }
         } message: { Text(model.errorMessage ?? "") }
     }
 
@@ -43,7 +43,7 @@ struct AMapContentView: View {
                            "Operate the app while safely stopped. Driving routes avoiding highways and tolls do not fully check motorcycle restrictions.", "请停车后操作。避开高速和收费道路的驾车路线可能经过摩托车限行路段。"))
                 }
                 Section {
-                    LabeledContent("Bundle ID") { Text(model.amap.bundleIdentifier).textSelection(.enabled).font(.footnote) }
+                    LabeledContent(L("Bundle ID", "Bundle ID", "应用标识")) { Text(model.amap.bundleIdentifier).textSelection(.enabled).font(.footnote) }
                     if !model.amap.hasConfiguredKey {
                         SecureField("Amap iOS SDK Key", text: $apiKey).textInputAutocapitalization(.never).autocorrectionDisabled()
                     } else {
